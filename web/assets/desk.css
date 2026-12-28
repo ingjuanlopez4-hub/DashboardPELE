@@ -48,6 +48,8 @@
 .field input, .field select, .field textarea { width: 100%; min-height: 46px; padding: .5rem .7rem; color: var(--ink); background: #fff; border: 1px solid var(--ink); border-radius: 0; font: inherit; font-size: 1rem; }
 .field input:user-invalid { border: 2px solid var(--low); }
 .desk-head .field { width: min(100%, 520px); }
+.desk-actions { align-items: end; }
+.desk-head .desk-actions .field { width: 8rem; }
 .analyzer-market h2 { margin: .2rem 0 .6rem; max-width: 60ch; font-size: 1.45rem; }
 .analyzer-market .eyebrow, .verdict .eyebrow { margin: 0; font: 400 .85rem/1.4 var(--body); letter-spacing: 0; text-transform: none; }
 .analyzer-market summary, .reset-portfolio summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }

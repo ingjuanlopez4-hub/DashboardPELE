@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseProjectionParameters } from "../api/projection";
-import { fetchFinanceProjection, runGbm } from "../serverless/finance-projection";
+import { fetchFinanceProjection, runGbm, sessionsPerYear } from "../serverless/finance-projection";
 
 test("validates and normalizes projection query parameters", () => {
   assert.deepEqual(parseProjectionParameters("/api/projection?symbol=btc-usd&horizonDays=60&paths=1000&targetPrice=90000"), {
@@ -16,8 +16,8 @@ test("validates and normalizes projection query parameters", () => {
 test("GBM produces a deterministic bounded distribution", () => {
   const closes = Array.from({ length: 80 }, (_, index) => 100 * Math.exp(index * 0.0008 + Math.sin(index / 3) * 0.02));
   const parameters = { symbol: "TEST", horizonDays: 30, paths: 1000, targetPrice: 110 };
-  const first = runGbm(108, closes, parameters, "stable-seed");
-  const second = runGbm(108, closes, parameters, "stable-seed");
+  const first = runGbm(108, closes, 252, parameters, "stable-seed");
+  const second = runGbm(108, closes, 252, parameters, "stable-seed");
   assert.deepEqual(first, second);
   assert.equal(first.distribution.histogram.length, 20);
   assert.ok(first.distribution.p05 < first.distribution.median);
@@ -47,4 +47,24 @@ test("maps Yahoo history and current price without network access", async () => 
   assert.equal(result.currentPrice, 132.5);
   assert.equal(result.history.length, 30);
   assert.equal(result.calibration.observations, 30);
+});
+
+test("annualises with the sessions each asset really has", () => {
+  const start = Date.parse("2026-01-05T00:00:00Z"); // Monday
+  const days = Array.from({ length: 364 }, (_, index) => new Date(start + index * 86_400_000));
+  const series = (dates: Date[]) => dates.map(date => ({ date: date.toISOString(), close: 100 }));
+  assert.equal(sessionsPerYear(series(days)), 365);
+  const weekdays = days.filter(date => date.getUTCDay() % 6 !== 0);
+  assert.ok(Math.abs(sessionsPerYear(series(weekdays)) - 261) < 1);
+  assert.throws(() => sessionsPerYear(series([days[0]])));
+});
+
+test("the horizon is calendar time for every asset", () => {
+  const closes = Array.from({ length: 80 }, (_, index) => 100 + Math.sin(index) * 3);
+  const spread = (sessions: number) => {
+    const model = runGbm(100, closes, sessions, { symbol: "T", horizonDays: 30, paths: 5000 }, "seed");
+    return Math.log(model.distribution.p95 / model.distribution.p05);
+  };
+  // Same daily moves, more sessions in the same 30 calendar days: wider range.
+  assert.ok(Math.abs(spread(365) / spread(252) - Math.sqrt(365 / 252)) < 0.03);
 });

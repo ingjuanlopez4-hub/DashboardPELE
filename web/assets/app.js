@@ -298,7 +298,7 @@ async function loadProjection() {
     projectionElements.chart.setAttribute("aria-label", `Distribución de ${payload.parameters.paths} precios simulados para ${payload.symbol}; mediana ${assetMoney(payload.distribution.median, currency)}`);
     projectionElements.range.textContent = `P5 ${assetMoney(payload.distribution.p05, currency)} · P95 ${assetMoney(payload.distribution.p95, currency)}`;
     const updated = safeDate(payload.dataAsOf);
-    projectionElements.meta.textContent = `${payload.symbol} · ${payload.calibration.observations} cierres · σ anual ${percent.format(payload.calibration.annualVolatility)} · Yahoo Finance${updated ? ` · ${updated.toLocaleString("es-ES")}` : ""}. Modelo probabilístico, no asesoramiento financiero.`;
+    projectionElements.meta.textContent = `${payload.symbol} · ${payload.calibration.observations} cierres · σ anual ${percent.format(payload.calibration.annualVolatility)} con ${Math.round(payload.calibration.sessionsPerYear)} sesiones al año · Yahoo Finance${updated ? ` · ${updated.toLocaleString("es-ES")}` : ""}. Modelo probabilístico, no asesoramiento financiero.`;
     projectionElements.status.textContent = `Simulación actualizada para ${payload.symbol}.`;
     projectionElements.results.hidden = false;
   } catch (error) {

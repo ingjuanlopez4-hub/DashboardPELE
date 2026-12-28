@@ -1,7 +1,8 @@
 "use strict";
 
 const YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart";
-const TRADING_DAYS_PER_YEAR = 252;
+const DAYS_PER_YEAR = 365;
+const DAY_MS = 86_400_000;
 const REQUEST_TIMEOUT_MS = 8_000;
 
 export interface ProjectionParameters {
@@ -25,7 +26,7 @@ export interface ProjectionResult {
   dataAsOf: string;
   history: PricePoint[];
   parameters: { horizonDays: number; paths: number; targetPrice: number };
-  calibration: { observations: number; annualDrift: number; annualVolatility: number };
+  calibration: { observations: number; sessionsPerYear: number; annualDrift: number; annualVolatility: number };
   distribution: {
     mean: number;
     p05: number;
@@ -92,7 +93,22 @@ function histogram(values: number[], bins = 20): Array<{ from: number; to: numbe
   }));
 }
 
-export function runGbm(currentPrice: number, closes: number[], parameters: ProjectionParameters, seed: string): Omit<ProjectionResult, "symbol" | "source" | "currency" | "exchange" | "currentPrice" | "dataAsOf" | "history"> {
+/**
+ * Sessions a year measured from the dates of the series: about 252 for US
+ * stocks and 365 for crypto. A fixed 252 understated crypto volatility.
+ */
+export function sessionsPerYear(history: PricePoint[]): number {
+  const first = Date.parse(history[0]?.date ?? "");
+  const last = Date.parse(history.at(-1)?.date ?? "");
+  const calendarDays = (last - first) / DAY_MS;
+  if (!Number.isFinite(calendarDays) || calendarDays <= 0) {
+    throw new FinanceDataError("Historical dates are not usable", "symbol_not_found");
+  }
+  return Math.min((history.length - 1) / calendarDays, 1) * DAYS_PER_YEAR;
+}
+
+/** `horizonDays` are calendar days; the calibration uses one return per session. */
+export function runGbm(currentPrice: number, closes: number[], annualSessions: number, parameters: ProjectionParameters, seed: string): Omit<ProjectionResult, "symbol" | "source" | "currency" | "exchange" | "currentPrice" | "dataAsOf" | "history"> {
   if (closes.length < 20) throw new FinanceDataError("Not enough historical observations", "symbol_not_found");
   const returns: number[] = [];
   for (let index = 1; index < closes.length; index += 1) {
@@ -103,14 +119,14 @@ export function runGbm(currentPrice: number, closes: number[], parameters: Proje
 
   const dailyMean = returns.reduce((sum, value) => sum + value, 0) / returns.length;
   const variance = returns.reduce((sum, value) => sum + (value - dailyMean) ** 2, 0) / Math.max(returns.length - 1, 1);
-  const annualVariance = variance * TRADING_DAYS_PER_YEAR;
+  const annualVariance = variance * annualSessions;
   const annualVolatility = Math.sqrt(annualVariance);
-  const annualDrift = dailyMean * TRADING_DAYS_PER_YEAR + 0.5 * annualVariance;
+  const annualDrift = dailyMean * annualSessions + 0.5 * annualVariance;
   if (!Number.isFinite(annualVolatility) || annualVolatility <= 0) {
     throw new FinanceDataError("Historical prices do not contain usable volatility", "symbol_not_found");
   }
 
-  const horizonYears = parameters.horizonDays / TRADING_DAYS_PER_YEAR;
+  const horizonYears = parameters.horizonDays / DAYS_PER_YEAR;
   const targetPrice = parameters.targetPrice ?? currentPrice;
   const random = seededRandom(seed);
   const outcomes: number[] = [];
@@ -133,7 +149,7 @@ export function runGbm(currentPrice: number, closes: number[], parameters: Proje
 
   return {
     parameters: { horizonDays: parameters.horizonDays, paths: parameters.paths, targetPrice: round(targetPrice, 4) },
-    calibration: { observations: closes.length, annualDrift: round(annualDrift), annualVolatility: round(annualVolatility) },
+    calibration: { observations: closes.length, sessionsPerYear: round(annualSessions, 1), annualDrift: round(annualDrift), annualVolatility: round(annualVolatility) },
     distribution: {
       mean: round(total / parameters.paths, 2),
       p05: round(percentile(outcomes, 0.05), 2),
@@ -180,7 +196,7 @@ export async function fetchFinanceProjection(parameters: ProjectionParameters, f
     const dataAsOf = Number.isFinite(marketTimestamp)
       ? new Date(marketTimestamp * 1000).toISOString()
       : history.at(-1)!.date;
-    const model = runGbm(currentPrice, history.map(point => point.close), parameters, `${parameters.symbol}:${dataAsOf}:${parameters.horizonDays}:${parameters.paths}:${parameters.targetPrice ?? "current"}`);
+    const model = runGbm(currentPrice, history.map(point => point.close), sessionsPerYear(history), parameters, `${parameters.symbol}:${dataAsOf}:${parameters.horizonDays}:${parameters.paths}:${parameters.targetPrice ?? "current"}`);
     return {
       symbol: parameters.symbol,
       source: "yahoo_finance",

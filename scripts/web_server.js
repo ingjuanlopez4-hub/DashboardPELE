@@ -6,6 +6,10 @@ const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const WEB_ROOT = path.join(ROOT, "web");
+// The same security headers as production, so that tests catch what they block.
+const SECURITY_HEADERS = Object.fromEntries(
+  require("../vercel.json").headers[0].headers.map(({ key, value }) => [key, value])
+);
 const CONTENT_TYPES = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -46,7 +50,7 @@ function createWebServer(handlers = resolveHandlers()) {
       response.writeHead(200, {
         "Content-Type": CONTENT_TYPES[path.extname(filename)] || "application/octet-stream",
         "Cache-Control": pathname.startsWith("/assets/") ? "public, max-age=3600" : "no-cache",
-        "X-Content-Type-Options": "nosniff"
+        ...SECURITY_HEADERS
       });
       return response.end(request.method === "HEAD" ? undefined : body);
     } catch (error) {

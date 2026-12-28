@@ -7,11 +7,15 @@
   const DEFAULT_CASH = 1000;
   const $ = selector => document.querySelector(selector);
 
-  const usdFormat = new Intl.NumberFormat("es-ES", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const CURRENCY_KEY = "pele-currency";
+  /* Presentation only: amounts are stored, traded and exported in USDC. */
+  const display = { currency: "USD", rate: 1, asOf: null };
   const decimal = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 2 });
   const known = value => typeof value === "number" && Number.isFinite(value);
-  const usd = value => known(value) ? usdFormat.format(value) : "Sin dato";
-  const signedUsd = value => known(value) ? `${value > 0 ? "+" : ""}${usd(value)}` : "Sin dato";
+  const money = value => known(value)
+    ? (value * display.rate).toLocaleString("es-ES", { style: "currency", currency: display.currency, currencyDisplay: display.currency === "USD" ? "symbol" : "code" })
+    : "Sin dato";
+  const signedMoney = value => known(value) ? `${value > 0 ? "+" : ""}${money(value)}` : "Sin dato";
   const pct = (value, digits = 1) => known(value) ? `${(value * 100).toLocaleString("es-ES", { maximumFractionDigits: digits })} %` : "Sin dato";
   const signedPct = value => known(value) ? `${value > 0 ? "+" : ""}${pct(value)}` : "Sin dato";
   const price = value => known(value) ? `${(value * 100).toLocaleString("es-ES", { maximumFractionDigits: 2 })} ¢` : "Sin dato";
@@ -93,6 +97,28 @@
     return response.json();
   }
 
+  /* Without a dated rate the amounts stay in USD: no rate is ever assumed. */
+  async function setCurrency(currency) {
+    const note = $("#portfolio-rate");
+    const next = { currency: "USD", rate: 1, asOf: null };
+    note.textContent = "";
+    if (currency === "MXN") {
+      note.textContent = "Consultando el tipo de cambio…";
+      note.hidden = false;
+      try {
+        const quote = await getJson("/api/projection?symbol=MXN%3DX&paths=500");
+        if (quote.currency !== "MXN" || !(quote.currentPrice > 0) || !(Date.now() - Date.parse(quote.dataAsOf) < 5 * 86400000)) throw new Error("rate");
+        Object.assign(next, { currency, rate: quote.currentPrice, asOf: quote.dataAsOf });
+        note.textContent = `Importes convertidos a ${decimal.format(next.rate)} MXN por USD (Yahoo Finance, ${time(next.asOf)}). Las operaciones y el CSV siguen en USDC, tratado como 1 USD.`;
+      } catch { note.textContent = "Sin tipo de cambio reciente: los importes se muestran en USD."; }
+    }
+    if ($("#portfolio-currency").value !== currency) return;
+    Object.assign(display, next);
+    $("#portfolio-currency").value = next.currency;
+    note.hidden = !note.textContent;
+    renderAll();
+  }
+
   async function fetchByIds(ids) {
     for (let index = 0; index < ids.length; index += 20) {
       const payload = await getJson(`/api/markets?ids=${ids.slice(index, index + 20).join(",")}`);
@@ -166,12 +192,12 @@
     const risk = paper.exposure(session.state, value);
     const total = value.equity === null ? null : value.equity / session.state.initialCash - 1;
     $("#desk-figures").replaceChildren(
-      figure("Patrimonio", value.equity === null ? "Sin valorar" : usd(value.equity), value.equity === null ? `${usd(value.costEquity)} a coste` : "Valor de liquidación"),
-      figure("Disponible", usd(value.available)),
-      figure("Comprometido", usd(value.committed + value.reserved), `${pct(risk.committed / risk.equity)} del patrimonio`),
+      figure("Patrimonio", value.equity === null ? "Sin valorar" : money(value.equity), value.equity === null ? `${money(value.costEquity)} a coste` : "Valor de liquidación"),
+      figure("Disponible", money(value.available)),
+      figure("Comprometido", money(value.committed + value.reserved), `${pct(risk.committed / risk.equity)} del patrimonio`),
       figure("Rendimiento neto", signedPct(total), "Desde el inicio", tone(total)),
       figure("Caída máxima", pct(performance.drawdown)),
-      figure("Pérdida máxima posible", usd(value.committed), "Si fallan todas las posiciones")
+      figure("Pérdida máxima posible", money(value.committed), "Si fallan todas las posiciones")
     );
     const items = priorities(value);
     $("#priorities").replaceChildren(...items.length
@@ -191,7 +217,7 @@
       rows.map(({ item, market, ask, current, days }) => [
         `${item.question} · ${label(item.outcome)}`, item.category, price(ask), pct(item.probability),
         current.status === "available" ? { text: `${decimal.format((item.probability - current.breakEven) * 100)} pp`, tone: tone(current.expectedRoi) } : "Sin dato",
-        { text: signedPct(current.expectedRoi), tone: tone(current.expectedRoi) }, usd(market?.liquidity),
+        { text: signedPct(current.expectedRoi), tone: tone(current.expectedRoi) }, money(market?.liquidity),
         Number.isFinite(days) ? days < 0 ? "Plazo vencido" : `${Math.ceil(days)} d` : "Sin fecha", STATUS[item.status] || item.status,
         { node: h("a", { href: `#analizar/${item.conditionId}` }, "Revisar") }
       ]), "Aún no registras estimaciones. Una oportunidad solo se puede evaluar contra una probabilidad independiente del precio."));
@@ -319,19 +345,19 @@
     if (["filled", "partial"].includes(execution.status)) {
       sections.push(h("section", null, h("h3", null, "Qué puedes ganar y perder"),
         h("dl", { class: "figures" },
-          figure("Pérdida máxima", usd(-execution.total), "Si no ocurre", "down"),
-          figure("Ganancia máxima", signedUsd(execution.shares - execution.total), "Si ocurre", "up"),
-          figure("Valor esperado neto", signedUsd(value?.expectedValue), value ? `${signedPct(value.expectedRoi)} del capital` : "Requiere tu estimación", tone(value?.expectedValue)),
-          figure("Valor esperado bruto", signedUsd(value?.grossExpectedValue), "Antes de comisión"),
+          figure("Pérdida máxima", money(-execution.total), "Si no ocurre", "down"),
+          figure("Ganancia máxima", signedMoney(execution.shares - execution.total), "Si ocurre", "up"),
+          figure("Valor esperado neto", signedMoney(value?.expectedValue), value ? `${signedPct(value.expectedRoi)} del capital` : "Requiere tu estimación", tone(value?.expectedValue)),
+          figure("Valor esperado bruto", signedMoney(value?.grossExpectedValue), "Antes de comisión"),
           figure("Probabilidad de equilibrio", pct(execution.effectivePrice), "Mínimo para no perder en promedio"),
           figure("Probabilidad de pérdida", pct(value?.lossProbability), "Según tu estimación"))));
       sections.push(h("section", null, h("h3", null, asLimit ? "Ejecución si se cumple el límite" : "Ejecución contra el libro"),
         h("dl", { class: "figures" },
           figure("Precio efectivo", price(execution.effectivePrice), "Comisión incluida"),
           figure("Contratos", decimal.format(execution.shares)),
-          figure("Comisión", usd(execution.fees), `Tasa ${decimal.format(market.fees.rate)} publicada por el mercado`),
+          figure("Comisión", money(execution.fees), `Tasa ${decimal.format(market.fees.rate)} publicada por el mercado`),
           figure("Deslizamiento", asLimit ? "No aplica" : `${decimal.format(execution.slippage * 100)} ¢`, asLimit ? null : `${execution.levels} ${execution.levels === 1 ? "nivel" : "niveles"} del libro`),
-          figure("Capital ejecutable", usd(execution.total), execution.status === "partial" ? `Quedan ${usd(execution.unfilled)} sin ejecutar` : "Orden completa"))));
+          figure("Capital ejecutable", money(execution.total), execution.status === "partial" ? `Quedan ${money(execution.unfilled)} sin ejecutar` : "Orden completa"))));
     }
     if (result.marketProbability !== null) {
       sections.push(h("section", null, h("h3", null, "Probabilidades"),
@@ -352,7 +378,7 @@
     if (value && current.asks?.length && !asLimit) {
       const rows = engine.sensitivity({ asks: current.asks, capital: current.capital, fees: market.fees, probability, margin });
       sections.push(h("section", null, h("h3", null, "Si me equivoco"), table("Cada escenario recalcula la ejecución completa", ["Escenario", "Valor esperado", "Retorno esperado", "Ejecución"],
-        rows.map(row => [row.label, { text: signedUsd(row.expectedValue), tone: tone(row.expectedValue) }, { text: signedPct(row.expectedRoi), tone: tone(row.expectedRoi) }, row.status !== "available" ? "Sin liquidez" : row.partial ? "Parcial" : "Completa"]), "")));
+        rows.map(row => [row.label, { text: signedMoney(row.expectedValue), tone: tone(row.expectedValue) }, { text: signedPct(row.expectedRoi), tone: tone(row.expectedRoi) }, row.status !== "available" ? "Sin liquidez" : row.partial ? "Parcial" : "Completa"]), "")));
     }
     if (result.invalidation.length) sections.push(h("section", null, h("h3", null, "La hipótesis deja de ser válida si"), h("ul", null, result.invalidation.map(item => h("li", null, item)))));
     if (book?.status === "available") sections.push(h("section", null, h("h3", null, "Libro de órdenes"), bookTable(book)));
@@ -385,18 +411,18 @@
     svg.setAttribute("viewBox", "0 0 600 160");
     svg.setAttribute("preserveAspectRatio", "none");
     svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", `Patrimonio de ${usd(values[0])} a ${usd(values.at(-1))}; mínimo ${usd(low)}, máximo ${usd(Math.max(...values))}`);
+    svg.setAttribute("aria-label", `Patrimonio de ${money(values[0])} a ${money(values.at(-1))}; mínimo ${money(low)}, máximo ${money(Math.max(...values))}`);
     const line = document.createElementNS(namespace, "polyline");
     line.setAttribute("points", points.map(point => place(point).join(",")).join(" "));
     svg.append(line);
-    const readout = h("p", { class: "chart-readout" }, `${time(points.at(-1).at)} · ${usd(values.at(-1))}`);
+    const readout = h("p", { class: "chart-readout" }, `${time(points.at(-1).at)} · ${money(values.at(-1))}`);
     svg.addEventListener("pointermove", event => {
       const box = svg.getBoundingClientRect();
       const x = (event.clientX - box.left) / box.width * 600;
       const nearest = points.reduce((best, point) => Math.abs(place(point)[0] - x) < Math.abs(place(best)[0] - x) ? point : best);
-      readout.textContent = `${time(nearest.at)} · ${usd(nearest.value)}`;
+      readout.textContent = `${time(nearest.at)} · ${money(nearest.value)}`;
     });
-    return h("figure", { class: "equity" }, h("div", { class: "equity-scale" }, h("span", null, usd(Math.max(...values))), h("span", null, usd(low))), svg, readout);
+    return h("figure", { class: "equity" }, h("div", { class: "equity-scale" }, h("span", null, money(Math.max(...values))), h("span", null, money(low))), svg, readout);
   }
 
   function act(operation) {
@@ -433,20 +459,20 @@
     const kind = { BUY: "Compra", SELL: "Venta", SETTLE: "Resolución" };
     $("#portfolio").replaceChildren(
       h("dl", { class: "figures" },
-        figure("Resultado total", signedUsd(total), value.equity === null ? "Hay posiciones sin precio" : signedPct(total / state.initialCash), tone(total)),
-        figure("Realizado", signedUsd(performance.realized), `${performance.closed} operaciones cerradas`, tone(performance.realized)),
-        figure("No realizado", signedUsd(value.unrealized), "A precio de venta actual", tone(value.unrealized)),
-        figure("Comisiones", usd(performance.fees)),
+        figure("Resultado total", signedMoney(total), value.equity === null ? "Hay posiciones sin precio" : signedPct(total / state.initialCash), tone(total)),
+        figure("Realizado", signedMoney(performance.realized), `${performance.closed} operaciones cerradas`, tone(performance.realized)),
+        figure("No realizado", signedMoney(value.unrealized), "A precio de venta actual", tone(value.unrealized)),
+        figure("Comisiones", money(performance.fees)),
         figure("Caída máxima", pct(performance.drawdown)),
         figure("Operaciones con ganancia", pct(performance.winRate), performance.profitFactor === null ? "Factor de beneficio: sin dato" : `Factor de beneficio ${decimal.format(performance.profitFactor)}`)),
-      h("p", { class: "desk-note" }, `Referencia: no operar habría dejado el patrimonio en ${usd(state.initialCash)}. Todo es simulado con precios observados.`),
+      h("p", { class: "desk-note" }, `Referencia: no operar habría dejado el patrimonio en ${money(state.initialCash)}. Todo es simulado con precios observados.`),
       h("section", null, h("h2", null, "Patrimonio histórico"), equityChart(state.equity)),
       h("section", null, h("h2", null, "Posiciones"), table("Valor de liquidación vendiendo ahora contra el libro", ["Mercado", "Contratos", "Coste", "Liquidación", "Resultado", "Acción"],
-        value.positions.map(position => [`${position.question} · ${label(position.outcome)}`, decimal.format(position.shares), usd(position.cost), usd(position.liquidation), { text: signedUsd(position.unrealized), tone: tone(position.unrealized) }, button("Vender", () => sell(position), position.question)]), "Sin posiciones abiertas.")),
+        value.positions.map(position => [`${position.question} · ${label(position.outcome)}`, decimal.format(position.shares), money(position.cost), money(position.liquidation), { text: signedMoney(position.unrealized), tone: tone(position.unrealized) }, button("Vender", () => sell(position), position.question)]), "Sin posiciones abiertas.")),
       ...(orders.length ? [h("section", null, h("h2", null, "Órdenes pendientes"), table("Se revisan mientras PELE está abierto", ["Mercado", "Límite", "Reservado", "Creada", "Acción"],
-        orders.map(order => [`${order.question} · ${label(order.outcome)}`, price(order.limitPrice), usd(order.reserved), time(order.at), button("Cancelar", () => act(next => paper.cancelOrder(next, order.id, now())), order.question)]), ""))] : []),
+        orders.map(order => [`${order.question} · ${label(order.outcome)}`, price(order.limitPrice), money(order.reserved), time(order.at), button("Cancelar", () => act(next => paper.cancelOrder(next, order.id, now())), order.question)]), ""))] : []),
       h("section", null, h("h2", null, "Escenarios de estrés"), table("Pérdida sobre el valor actual", ["Escenario", "Pérdida", "Del patrimonio"],
-        value.positions.length ? paper.stress(value).map(row => [row.label, usd(row.loss), pct(row.share)]) : [], "Sin posiciones que someter a estrés.")),
+        value.positions.length ? paper.stress(value).map(row => [row.label, money(row.loss), pct(row.share)]) : [], "Sin posiciones que someter a estrés.")),
       h("section", null, h("h2", null, "Informe de aprendizaje"), h("p", null, lesson(performance)),
         performance.forecasts ? table("Menor es mejor. Una estimación por mercado, registrada antes del resultado", ["Medida", "Tú", "Mercado"], [
           ["Error cuadrático (Brier)", performance.brier.toFixed(3), performance.marketBrier.toFixed(3)],
@@ -454,11 +480,11 @@
         ], "") : null,
         performance.forecasts ? table("Calibración", ["Rango estimado", "Mercados", "Estimado", "Ocurrió"], performance.calibration.filter(bin => bin.count).map(bin => [`${pct(bin.from, 0)}–${pct(bin.to, 0)}`, String(bin.count), pct(bin.predicted), pct(bin.observed)]), "") : null),
       h("section", null, h("h2", null, "Resultado por categoría"), table("Operaciones cerradas", ["Categoría", "Operaciones", "Realizado"],
-        Object.entries(performance.byCategory).map(([name, item]) => [name, String(item.trades), { text: signedUsd(item.realized), tone: tone(item.realized) }]), "Sin operaciones cerradas.")),
+        Object.entries(performance.byCategory).map(([name, item]) => [name, String(item.trades), { text: signedMoney(item.realized), tone: tone(item.realized) }]), "Sin operaciones cerradas.")),
       h("section", null, h("h2", null, "Diario de decisiones"), table("Registradas antes de conocer el resultado. Se muestran las últimas 50", ["Mercado", "Fecha", "Decisión", "Tú", "Mercado (precio)", "Justificación", "Resultado"],
         state.decisions.slice(-50).reverse().map(item => [`${item.question} · ${label(item.outcome)}`, time(item.at), `${STATUS[item.status]}${item.traded ? " · operada" : " · sin operar"}`, pct(item.probability), pct(item.marketProbability), item.note || "Sin justificación", item.result ? item.result.payout === 1 ? "Ocurrió" : item.result.payout === 0 ? "No ocurrió" : "Dividido" : "Pendiente"]), "Sin decisiones registradas.")),
       h("section", null, h("h2", null, "Historial de operaciones"), table("Últimas 50; el CSV las incluye todas", ["Mercado", "Fecha", "Tipo", "Contratos", "Precio", "Comisión", "Importe", "Realizado"],
-        state.trades.slice(-50).reverse().map(trade => [`${trade.question} · ${label(trade.outcome)}`, time(trade.at), kind[trade.kind], decimal.format(trade.shares), price(trade.price), usd(trade.fees), usd(trade.amount), trade.realized === null ? "—" : { text: signedUsd(trade.realized), tone: tone(trade.realized) }]), "Sin operaciones."))
+        state.trades.slice(-50).reverse().map(trade => [`${trade.question} · ${label(trade.outcome)}`, time(trade.at), kind[trade.kind], decimal.format(trade.shares), price(trade.price), money(trade.fees), money(trade.amount), trade.realized === null ? "—" : { text: signedMoney(trade.realized), tone: tone(trade.realized) }]), "Sin operaciones."))
     );
   }
 
@@ -525,6 +551,11 @@
     const id = newId();
     submit(current => mutate(state => paper.recordDecision(state, { id, market: current.market, outcomeIndex: view.outcomeIndex, decision: current.result, execution: ["filled", "partial"].includes(current.execution.status) ? current.execution : null, note: ticket().note.value, at: now() })), "Decisión registrada sin operar.");
   });
+  $("#portfolio-currency").addEventListener("change", event => {
+    const { value } = event.target;
+    try { localStorage.setItem(CURRENCY_KEY, value); } catch { /* the choice lasts for this visit */ }
+    setCurrency(value);
+  });
   $("#portfolio-refresh").addEventListener("click", refreshPortfolio);
   $("#portfolio-csv").addEventListener("click", () => download("pele-operaciones-simuladas.csv", `\uFEFF${paper.toCsv(session.state)}`, "text/csv;charset=utf-8"));
   $("#portfolio-backup").addEventListener("click", () => download("pele-portafolio-simulado.json", session.damaged || JSON.stringify(session.state, null, 2), "application/json"));
@@ -553,4 +584,7 @@
   root.PeleDesk = { marketsLoaded };
   route();
   if (view.name !== "portafolio") refreshPortfolio();
+  let currency = null;
+  try { currency = localStorage.getItem(CURRENCY_KEY); } catch { /* defaults to USD */ }
+  if (currency === "MXN") { $("#portfolio-currency").value = currency; setCurrency(currency); }
 })(globalThis);

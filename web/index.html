@@ -170,9 +170,9 @@
               <div class="panel-label"><span>Cobertura de mercado</span><small>Muestra viva recuperada de Gamma</small></div>
               <div class="hit-rate-main"><strong id="coverage-rate">--<span>%</span></strong><p id="coverage-copy">Esperando métricas observables de los contratos.</p></div>
               <div class="calibration" aria-label="Distribución de solidez de la señal">
-                <div><span>Alta</span><i><b id="confidence-high-bar" style="width:0"></b></i><strong id="confidence-high">--</strong></div>
-                <div><span>Media</span><i><b id="confidence-medium-bar" style="width:0"></b></i><strong id="confidence-medium">--</strong></div>
-                <div><span>Baja</span><i><b id="confidence-low-bar" style="width:0"></b></i><strong id="confidence-low">--</strong></div>
+                <div><span>Alta</span><i><b id="confidence-high-bar"></b></i><strong id="confidence-high">--</strong></div>
+                <div><span>Media</span><i><b id="confidence-medium-bar"></b></i><strong id="confidence-medium">--</strong></div>
+                <div><span>Baja</span><i><b id="confidence-low-bar"></b></i><strong id="confidence-low">--</strong></div>
               </div>
               <p class="demo-disclaimer"><strong>Lectura descriptiva.</strong> La solidez mide calidad del precio, no acierto futuro ni rendimiento de inversión.</p>
             </article>
@@ -227,11 +227,11 @@
           <section class="asset-lab" aria-labelledby="asset-lab-title">
             <header>
               <div><p class="signal-kicker">Yahoo Finance / simulación GBM</p><h3 id="asset-lab-title">Distribución de precio</h3></div>
-              <p>Histórico diario y precio actual, recalculados cada 5 minutos mientras esta herramienta está abierta.</p>
+              <p>Histórico diario y precio actual. Extrapola la tendencia del último año, que no predice la siguiente. Datos recalculados cada 5 minutos mientras esta herramienta está abierta.</p>
             </header>
             <form id="projection-form" class="projection-form">
               <label><span>Símbolo</span><input id="projection-symbol" name="symbol" value="AAPL" maxlength="15" required autocomplete="off"></label>
-              <label><span>Horizonte</span><select id="projection-horizon" name="horizonDays"><option value="7">7 días</option><option value="30" selected>30 días</option><option value="90">90 días</option><option value="180">180 días</option></select></label>
+              <label><span>Horizonte</span><select id="projection-horizon" name="horizonDays"><option value="7">7 días naturales</option><option value="30" selected>30 días naturales</option><option value="90">90 días naturales</option><option value="180">180 días naturales</option></select></label>
               <label><span>Precio objetivo (opcional)</span><input id="projection-target" name="targetPrice" type="number" min="0.01" max="10000000" step="0.01" placeholder="Precio actual"></label>
               <button type="submit">Simular 5.000 rutas</button>
             </form>
@@ -287,11 +287,13 @@
       <header class="desk-head">
         <h1 id="portfolio-title" tabindex="-1">¿Mis decisiones están funcionando?</h1>
         <div class="desk-actions">
+          <label class="field"><span>Moneda</span><select id="portfolio-currency"><option value="USD">USD</option><option value="MXN">MXN</option></select></label>
           <button type="button" class="secondary-button" id="portfolio-refresh">Actualizar precios</button>
           <button type="button" class="secondary-button" id="portfolio-csv">Exportar CSV</button>
           <button type="button" class="secondary-button" id="portfolio-backup">Copia de seguridad</button>
         </div>
       </header>
+      <p id="portfolio-rate" class="desk-note" role="status" aria-live="polite" hidden></p>
       <p id="portfolio-status" class="desk-note" role="status" aria-live="polite"></p>
       <div id="portfolio"></div>
       <details class="reset-portfolio">
