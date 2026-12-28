@@ -19,7 +19,7 @@ test("a portfolio with 20,000 trades is measured in under two seconds", () => {
   const start = performance.now();
   assert.equal(paper.exposure(state, paper.valuation(state, {})).consecutiveLosses, 10000);
   assert.equal(paper.performance(state).realized, -10000);
-  assert.ok(paper.toCsv(state).length > 1e6);
+  assert.equal(paper.toCsv(state).trimEnd().split("\r\n").length, 20001, "every trade and the header");
   assert.ok(performance.now() - start < 2000);
 });
 
