@@ -45,7 +45,9 @@ globalThis.fetch = async (input, options) => {
     if (upstream.historyDown) return json({}, 503);
     const width = Number(url.searchParams.get("bucket_seconds"));
     const end = Math.floor(Date.now() / 1000);
-    const data = Array.from({ length: 100 }, (_, index) => ({ timestamp: end - (100 - index) * width, price: 0.3 + index / 500, resolution_seconds: width }));
+    // A month of small moves, so that six-hour changes exist, and a final rise.
+    const count = url.searchParams.get("interval") === "1m" ? 1440 : 100;
+    const data = Array.from({ length: count }, (_, index) => ({ timestamp: end - (count - index) * width, price: 0.3 + (index < count - 100 ? Math.floor(index / 12) % 5 / 1000 : (index - count + 100) / 500), resolution_seconds: width }));
     return json({ data: [...data, { timestamp: end, price: 1, resolution_seconds: 0 }] });
   }
   if (url.hostname === "query1.finance.yahoo.com") {
@@ -177,6 +179,19 @@ for (const [name, context] of [
       await shot("3-portafolio");
       await page.reload();
       await page.locator("#portfolio").getByRole("button", { name: /Vender/ }).waitFor();
+      const single = await page.evaluate(() => {
+        const saved = localStorage.getItem("pele-paper-v1");
+        const next = JSON.parse(saved);
+        next.positions.push({ ...next.positions[0], id: "twin", tokenId: "21", conditionId: next.positions[0].conditionId.replaceAll("1", "2"), eventId: "e2", question: "Otro evento", cost: 90 });
+        localStorage.setItem("pele-paper-v1", JSON.stringify(next));
+        return saved;
+      });
+      await page.reload();
+      await page.getByText("Cuentan como una sola apuesta").waitFor();
+      await noOverflow(page, "correlated positions");
+      await shot("3b-correlacion");
+      await page.evaluate(saved => localStorage.setItem("pele-paper-v1", saved), single);
+      await page.reload();
 
       await page.selectOption("#portfolio-currency", "MXN");
       await page.getByText("20 MXN por USD").waitFor();
@@ -201,6 +216,26 @@ for (const [name, context] of [
       assert.ok(state.cash > 1015 && state.cash < 1020, String(state.cash));
       assert.deepEqual(state.decisions.map(item => item.result.payout), [1, 1]);
       assert.match(await page.locator("#portfolio").innerText(), /Muestra insuficiente: 1 de 30/);
+      // A pending order must not buy while losses block new purchases.
+      const pending = await page.evaluate(() => {
+        const key = "pele-paper-v1";
+        const saved = localStorage.getItem(key);
+        const next = JSON.parse(saved);
+        const { conditionId, eventId, question, category, outcome, tokenId } = next.trades[0];
+        next.orders = [{ id: "late", status: "open", conditionId, eventId, question, category, outcome, tokenId, outcomeIndex: 0, limitPrice: 0.6, reserved: 10, fills: 0, fees: { status: "available", rate: 0, exponent: 1 }, at: new Date().toISOString() }];
+        next.cash -= 10;
+        next.equity.push({ at: new Date().toISOString(), value: 2000 }, { at: new Date().toISOString(), value: 1000 });
+        localStorage.setItem(key, JSON.stringify(next));
+        return saved;
+      });
+      upstream.resolved = false;
+      await page.reload();
+      await page.getByText("En pausa: superaste un límite").waitFor();
+      await page.waitForFunction(() => document.querySelector("#portfolio-status").textContent.includes("Última actualización"));
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pele-paper-v1")).orders[0].fills), 0);
+      await page.evaluate(saved => localStorage.setItem("pele-paper-v1", saved), pending);
+      await page.reload();
+      await page.locator("#portfolio").getByText("Muestra insuficiente").waitFor();
       const [download] = await Promise.all([page.waitForEvent("download"), page.click("#portfolio-csv")]);
       assert.equal(download.suggestedFilename(), "pele-operaciones-simuladas.csv");
 

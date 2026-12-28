@@ -2,6 +2,7 @@
   "private": true,
   "scripts": {
     "watch:markets": "node scripts/watch_markets.js",
+    "check:sources": "node scripts/check_sources.js",
     "typecheck": "tsc --noEmit",
     "test:web": "npm run build && node --test tests/*.test.js .test-dist/tests/*.test.js",
     "test:e2e": "npm run build && node --test tests/e2e/flow.e2e.js",

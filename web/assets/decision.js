@@ -37,6 +37,13 @@
     return Number.isFinite(bid) && Number.isFinite(ask) ? { mid: (bid + ask) / 2, spread: ask - bid } : null;
   }
 
+  /* Losses that stop every new purchase, pending orders included. */
+  function buyingBlock(risk, limits = DEFAULT_LIMITS) {
+    if (risk.drawdown > limits.maxDrawdownPct + 1e-9) return `El portafolio cayó ${percent(risk.drawdown)} desde su máximo`;
+    if (risk.consecutiveLosses >= limits.maxConsecutiveLosses) return `${risk.consecutiveLosses} pérdidas consecutivas`;
+    return null;
+  }
+
   function riskChecks({ capital, market, exposure, limits }) {
     const { equity } = exposure;
     const checks = [
@@ -161,7 +168,7 @@
     ];
   }
 
-  const decision = { DEFAULT_LIMITS, REASONS, decide, midpoint, riskChecks, sensitivity };
+  const decision = { DEFAULT_LIMITS, REASONS, buyingBlock, decide, midpoint, riskChecks, sensitivity };
   if (typeof module !== "undefined" && module.exports) module.exports = decision;
   root.PeleDecision = decision;
 })(globalThis);

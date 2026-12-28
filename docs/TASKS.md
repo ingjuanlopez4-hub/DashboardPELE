@@ -17,15 +17,18 @@
 | T-13 | P1 | Tres pantallas en español | T-12 | VERIFIED | Sin desbordes de 320 a 1280 px | `e2e/flow.e2e.js` |
 | T-14 | P1 | Contratos reales de Polymarket | T-01 | VERIFIED | Libro, comisión, resolución | `PROGRESS.md`, 2026-12-28 |
 | T-15 | P2 | Anualización por activo | — | VERIFIED | 365 cripto, ~252 bolsa | `finance-projection.test.ts` |
-| T-16 | P2 | Importes en MXN | T-10 | IMPLEMENTED | Tipo real en el navegador | E2E sintético; en vivo Yahoo respondió 429 |
+| T-16 | P2 | Importes en MXN | T-10 | VERIFIED | Tipo real en el navegador | `flow.e2e.js`; tipo real de 19,88 en el navegador, 2026-12-28 |
 | T-20 | P1 | PostgreSQL y cuentas | proveedor | BLOCKED | Migraciones y aislamiento por usuario | — |
 | T-21 | P1 | Historial de precios y libros | disco | VERIFIED | Serie con hora de la fuente | `test_history.py`, `web-api.test.js`, `flow.e2e.js`; descarga real de 80 mercados |
 | T-22 | P1 | Backtest de cartera simultánea | T-21 | VERIFIED | Capital compartido entre mercados | `test_portfolio_backtest.py`; reproducción de 80 mercados reales |
 | T-23 | P2 | Referencias simples y calibración | T-21 | VERIFIED | Comparación fuera de muestra | `test_calibration.py`; 1 492 mercados reales |
 | T-24 | P2 | Champion/Challenger | T-23 | VERIFIED | Cambio solo con evidencia | `test_calibration.py`; rechazo con datos reales |
 | T-25 | P2 | Alertas por valor esperado y riesgo, en el navegador | — | VERIFIED | Sin duplicados | `alerts.test.js`, `flow.e2e.js` |
-| T-26 | P2 | Comparación y correlación de activos | — | IMPLEMENTED | Fechas y monedas alineadas | `asset-comparison.test.ts`, `flow.e2e.js`; en vivo Yahoo respondió 429 |
+| T-26 | P2 | Comparación y correlación de activos | — | VERIFIED | Fechas y monedas alineadas | `asset-comparison.test.ts`, `flow.e2e.js`; datos reales en USD, MXN y GBP |
 | T-31 | P0 | Señal del bot: ventaja contra el precio, sin titulares inventados ni votos de ruido | — | VERIFIED | Casos calculados a mano; se abstiene sin información | `test_bot_decisions.py` |
 | T-32 | P0 | Órdenes del bot: contrato, tamaño y precio límite | T-31 | VERIFIED | Compra el contrato contrario al apostar en contra | `test_bot_decisions.py` |
 | T-33 | P0 | Kelly del backtest con la probabilidad del contrato | T-22 | VERIFIED | Casos calculados a mano | `test_backtest_statistics.py`; 80 mercados reales |
+| T-34 | P1 | Las órdenes límite pendientes respetan los límites de pérdida | T-11 | VERIFIED | No compran con las compras bloqueadas | `correlation.test.js`, `flow.e2e.js` |
+| T-35 | P2 | Posiciones de eventos distintos que se mueven juntas | T-21 | VERIFIED | Caso calculado a mano; sin datos no hay cifra | `correlation.test.js`, `flow.e2e.js`; 24 mercados reales |
+| T-36 | P2 | Comprobar los contratos de las fuentes | — | VERIFIED | Un cambio falla; una fuente caída se declara | `check-sources.test.js`; 16 comprobaciones reales correctas |
 | T-30 | P4 | Copiloto con OpenAI | clave | BLOCKED | Cita fuentes; PELE funciona sin él | — |

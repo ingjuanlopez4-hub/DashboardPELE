@@ -2,7 +2,7 @@
 
 /* Decision center, opportunity analyzer and paper portfolio screens. */
 (function exposeDesk(root) {
-  const { PeleFinance: finance, PeleDecision: engine, PelePortfolio: paper, PeleAlerts: alerts } = root;
+  const { PeleFinance: finance, PeleDecision: engine, PelePortfolio: paper, PeleAlerts: alerts, PeleCorrelation: correlation } = root;
   const STORAGE_KEY = "pele-paper-v1";
   const ALERTS_KEY = "pele-decision-alerts-v1";
   const DEFAULT_CASH = 1000;
@@ -172,7 +172,8 @@
       });
       if (results.some(result => result.status === "rejected")) cache.error = "Algunos libros de órdenes no respondieron.";
       mutate(state => {
-        const matched = state.orders.reduce((next, order) => paper.matchOrder(next, order.id, cache.books[order.tokenId], now()), state);
+        const blocked = engine.buyingBlock(paper.exposure(state, paper.valuation(state, usableBooks(), feesByToken())));
+        const matched = blocked ? state : state.orders.reduce((next, order) => paper.matchOrder(next, order.id, cache.books[order.tokenId], now()), state);
         const value = paper.valuation(matched, usableBooks(), feesByToken());
         return value.complete ? paper.markEquity(matched, value.equity, now()) : matched;
       });
@@ -191,8 +192,8 @@
     const items = [];
     const limits = engine.DEFAULT_LIMITS;
     const risk = paper.exposure(session.state, value);
-    if (risk.drawdown > limits.maxDrawdownPct) items.push(["El portafolio cayó " + pct(risk.drawdown) + " desde su máximo. Las compras nuevas están bloqueadas.", "#portafolio"]);
-    if (risk.consecutiveLosses >= limits.maxConsecutiveLosses) items.push([`${risk.consecutiveLosses} pérdidas consecutivas. Las compras nuevas están bloqueadas.`, "#portafolio"]);
+    const blocked = engine.buyingBlock(risk);
+    if (blocked) items.push([`${blocked}. Las compras están bloqueadas y las órdenes pendientes no se ejecutan.`, "#portafolio"]);
     for (const [name, amount] of Object.entries(risk.byCategory)) {
       if (amount / risk.equity > limits.maxCategoryPct) items.push([`Concentración en ${name}: ${pct(amount / risk.equity)} del patrimonio.`, "#portafolio"]);
     }
@@ -521,6 +522,39 @@
     return `Tu error de predicción es ${compared} que el del mercado, ${bias}.`;
   }
 
+  /* One request per contract and session: a month of prices changes slowly. */
+  const priceHistories = {};
+  async function loadHistories() {
+    const { positions } = session.state;
+    if (new Set(positions.map(item => item.eventId)).size < 2) return;
+    const tokens = [...new Set(positions.map(item => item.tokenId))].filter(token => !(token in priceHistories));
+    for (let index = 0; index < tokens.length; index += 6) {
+      await Promise.all(tokens.slice(index, index + 6).map(async token => {
+        try {
+          const history = await getJson(`/api/history?token=${token}&range=1m`);
+          priceHistories[token] = history.points;
+        } catch { /* asked again in the next visit */ }
+      }));
+    }
+    if (tokens.length && view.name === "portafolio") renderPortfolio();
+  }
+
+  function correlationSection(positions, equity) {
+    if (new Set(positions.map(item => item.eventId)).size < 2) return null;
+    const { pairs, groups } = correlation.analyse(positions, priceHistories, equity);
+    const limit = engine.DEFAULT_LIMITS.maxEventPct;
+    const name = item => `${item.question} · ${label(item.outcome)}`;
+    const known = pairs.filter(item => item.result).sort((a, b) => b.result.value - a.result.value);
+    const missing = pairs.length - known.length;
+    return h("section", null, h("h2", null, "Posiciones que se mueven juntas"),
+      ...groups.map(group => h("p", { class: group.share > limit ? "desk-warning" : null }, `Cuentan como una sola apuesta con el ${pct(group.share)} del patrimonio${group.share > limit ? `, por encima del ${pct(limit)} por evento` : ""}: ${group.positions.map(name).join("; ")}.`)),
+      table("Cambios de precio cada 6 horas del último mes. 1: juntas; −1: al revés. Un valor bajo no descarta que dependan de lo mismo",
+        ["Pareja", "Correlación", "Intervalo del 95 %"],
+        known.slice(0, 10).map(({ positions: both, result }) => [both.map(name).join(" y "), decimal.format(result.value), `${decimal.format(result.low)} a ${decimal.format(result.high)}`]),
+        "Todavía no hay precios comunes suficientes."),
+      missing && known.length ? h("p", { class: "desk-note" }, `${missing} ${missing === 1 ? "pareja" : "parejas"} sin precios suficientes.`) : null);
+  }
+
   function renderPortfolio() {
     const { state } = session;
     const value = valuation();
@@ -541,10 +575,11 @@
       h("section", null, h("h2", null, "Patrimonio histórico"), equityChart(state.equity)),
       h("section", null, h("h2", null, "Posiciones"), table("Valor de liquidación vendiendo ahora contra el libro", ["Mercado", "Contratos", "Coste", "Liquidación", "Resultado", "Acción"],
         value.positions.map(position => [`${position.question} · ${label(position.outcome)}`, decimal.format(position.shares), money(position.cost), money(position.liquidation), { text: signedMoney(position.unrealized), tone: tone(position.unrealized) }, button("Vender", () => sell(position), position.question)]), "Sin posiciones abiertas.")),
-      ...(orders.length ? [h("section", null, h("h2", null, "Órdenes pendientes"), table("Se revisan mientras PELE está abierto", ["Mercado", "Límite", "Reservado", "Creada", "Acción"],
+      ...(orders.length ? [h("section", null, h("h2", null, "Órdenes pendientes"), table(engine.buyingBlock(paper.exposure(state, value)) ? "En pausa: superaste un límite de pérdidas" : "Se revisan mientras PELE está abierto", ["Mercado", "Límite", "Reservado", "Creada", "Acción"],
         orders.map(order => [`${order.question} · ${label(order.outcome)}`, price(order.limitPrice), money(order.reserved), time(order.at), button("Cancelar", () => act(next => paper.cancelOrder(next, order.id, now())), order.question)]), ""))] : []),
       h("section", null, h("h2", null, "Escenarios de estrés"), table("Pérdida sobre el valor actual", ["Escenario", "Pérdida", "Del patrimonio"],
         value.positions.length ? paper.stress(value).map(row => [row.label, money(row.loss), pct(row.share)]) : [], "Sin posiciones que someter a estrés.")),
+      ...[correlationSection(value.positions, value.equity ?? value.costEquity)].filter(Boolean),
       h("section", null, h("h2", null, "Informe de aprendizaje"), h("p", null, lesson(performance)),
         performance.forecasts ? table("Menor es mejor. Una estimación por mercado, registrada antes del resultado", ["Medida", "Tú", "Mercado"], [
           ["Error cuadrático (Brier)", performance.brier.toFixed(3), performance.marketBrier.toFixed(3)],
@@ -590,7 +625,7 @@
     if (changed && next === "centro" && name && name !== "centro") document.getElementById(name)?.scrollIntoView();
     if (next === "analizar" && (id || null) !== view.marketId || next === "analizar" && !view.marketId) openMarket(id || null);
     renderAll();
-    if (next === "portafolio") refreshPortfolio();
+    if (next === "portafolio") { refreshPortfolio(); loadHistories(); }
   }
 
   function download(name, text, type) {

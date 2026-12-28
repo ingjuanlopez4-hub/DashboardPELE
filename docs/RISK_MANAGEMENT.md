@@ -13,6 +13,12 @@ Valores experimentales para simulación. No están validados.
 | Spread / deslizamiento | 5 pp / 3 pp |
 | Pérdida al vender de inmediato | 15 % |
 
-Una orden límite pendiente reserva su capital, pero no vuelve a comprobar los límites al ejecutarse.
+Una orden límite pendiente reserva su capital, que ya cuenta en los límites de exposición. No se ejecuta mientras la caída o las pérdidas seguidas bloqueen las compras.
+
+## Posiciones que se mueven juntas
+
+Portafolio correlaciona los cambios cada 6 h del último mes entre posiciones de eventos distintos, con 60 cambios comunes como mínimo. Si todo el intervalo del 95 % supera 0,3, las trata como una sola apuesta y avisa si juntas pasan del 10 %. No bloquea.
+
+Una correlación baja no prueba independencia: el 2026-12-28, «Rubio gana la nominación» y «Rubio gana la presidencia» daban 0,24 aunque lo segundo casi exige lo primero.
 
 Los límites del bot son otros: `src/config/live_settings.py`. En simulación calcula el tamaño sobre `PAPER_BALANCE_USDC` (10 000 por defecto) y no lee ninguna billetera.
