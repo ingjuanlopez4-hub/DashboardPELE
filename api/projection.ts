@@ -2,7 +2,7 @@
 
 import { FinanceDataError, ProjectionParameters, fetchFinanceProjection } from "../serverless/finance-projection";
 
-const SYMBOL_PATTERN = /^[A-Z0-9.^=-]{1,15}$/;
+export const SYMBOL_PATTERN = /^[A-Z0-9.^=-]{1,15}$/;
 
 interface RequestLike { method?: string; url?: string }
 interface ResponseLike {

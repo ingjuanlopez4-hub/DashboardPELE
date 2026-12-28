@@ -3,7 +3,7 @@
   "scripts": {
     "watch:markets": "node scripts/watch_markets.js",
     "typecheck": "tsc --noEmit",
-    "test:web": "npm run build && node --test tests/*.test.js .test-dist/tests/finance-projection.test.js",
+    "test:web": "npm run build && node --test tests/*.test.js .test-dist/tests/*.test.js",
     "test:e2e": "npm run build && node --test tests/e2e/flow.e2e.js",
     "build": "tsc",
     "start:web": "npm run build && node scripts/web_server.js"

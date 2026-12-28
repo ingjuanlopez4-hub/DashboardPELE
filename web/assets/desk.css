@@ -5,6 +5,8 @@
 .paper-mode { margin-left: auto; padding-left: 1rem; align-self: center; color: var(--muted); font-size: .85rem; white-space: nowrap; }
 
 .desk { padding: 2rem var(--page-pad) 3rem; background: var(--paper-light); }
+.desk.nested { margin-top: 1.4rem; padding: 0; }
+.desk.nested .table-scroll { margin-bottom: 1.4rem; }
 .desk h1 { max-width: none; font-size: clamp(1.5rem, 3.2vw, 2.4rem); line-height: 1.1; letter-spacing: -.02em; text-transform: none; }
 .desk h1:focus { outline: none; }
 .desk h2 { margin: 2.2rem 0 .7rem; font: 700 1.2rem/1.3 var(--body); letter-spacing: 0; text-transform: none; }
@@ -32,6 +34,9 @@
 .desk .sample-health-heading { min-height: 48px; align-items: center; }
 .priorities { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--ink); }
 .priorities li { border-bottom: var(--line); }
+.priorities small { display: block; margin-bottom: .15rem; color: var(--muted); }
+#alert-clear { margin-top: .8rem; }
+#alerts-heading:focus { outline: none; }
 .priorities a, .priorities .quiet { min-height: 48px; padding: .75rem 0; display: flex; align-items: center; }
 
 .table-scroll { overflow-x: auto; border-top: 1px solid var(--ink); }

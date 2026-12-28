@@ -20,9 +20,10 @@ const CONTENT_TYPES = {
 function resolveHandlers() {
   const markets = require(path.join(ROOT, "api", "markets.js"));
   const projectionModule = require(path.join(ROOT, ".test-dist", "api", "projection.js"));
+  const compareModule = require(path.join(ROOT, ".test-dist", "api", "compare.js"));
   const book = require(path.join(ROOT, "api", "book.js"));
   const history = require(path.join(ROOT, "api", "history.js"));
-  return { markets, book, history, projection: projectionModule.default };
+  return { markets, book, history, projection: projectionModule.default, compare: compareModule.default };
 }
 
 function safeStaticPath(pathname) {
@@ -41,6 +42,7 @@ function createWebServer(handlers = resolveHandlers()) {
       if (pathname === "/api/book") return await handlers.book(request, response);
       if (pathname === "/api/history") return await handlers.history(request, response);
       if (pathname === "/api/projection") return await handlers.projection(request, response);
+      if (pathname === "/api/compare") return await handlers.compare(request, response);
       if (pathname === "/api/health") return require(path.join(ROOT, "api", "health.js"))(request, response);
 
       const filename = safeStaticPath(pathname);

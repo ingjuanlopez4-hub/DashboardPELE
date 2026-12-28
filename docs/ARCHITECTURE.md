@@ -2,7 +2,7 @@
 
 ```
 Navegador (web/) ── /api/markets, /api/book, /api/history ──> Gamma, CLOB y Data API de Polymarket
-       │         └─ /api/projection ──────────> Yahoo Finance
+       │         └─ /api/projection, /api/compare ──────────> Yahoo Finance
        └─ localStorage: portafolio y vigilancia
 
 Bot Python (src/, ejecucion.py) ──> SQLite; proceso aparte, simulado por defecto

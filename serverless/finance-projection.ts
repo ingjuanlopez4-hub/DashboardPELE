@@ -163,11 +163,12 @@ export function runGbm(currentPrice: number, closes: number[], annualSessions: n
   };
 }
 
-type FetchLike = (input: string | URL, init?: RequestInit) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
-export async function fetchFinanceProjection(parameters: ProjectionParameters, fetchImpl: FetchLike = globalThis.fetch): Promise<ProjectionResult> {
-  const url = new URL(`${YAHOO_CHART_URL}/${encodeURIComponent(parameters.symbol)}`);
-  url.search = new URLSearchParams({ interval: "1d", range: "1y", events: "history" }).toString();
+/** Daily chart of one symbol, exactly as Yahoo sends it. */
+export async function fetchYahooChart(symbol: string, range: string, fetchImpl: FetchLike): Promise<any> {
+  const url = new URL(`${YAHOO_CHART_URL}/${encodeURIComponent(symbol)}`);
+  url.search = new URLSearchParams({ interval: "1d", range, events: "history" }).toString();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -181,7 +182,18 @@ export async function fetchFinanceProjection(parameters: ProjectionParameters, f
     const payload = await response.json() as any;
     const chart = payload?.chart;
     if (chart?.error) throw new FinanceDataError("Yahoo Finance rejected this symbol", "symbol_not_found");
-    const result = chart?.result?.[0];
+    return chart?.result?.[0];
+  } catch (error) {
+    if (error instanceof FinanceDataError) throw error;
+    throw new FinanceDataError("Yahoo Finance is temporarily unavailable", "upstream_unavailable", { cause: error });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function fetchFinanceProjection(parameters: ProjectionParameters, fetchImpl: FetchLike = globalThis.fetch): Promise<ProjectionResult> {
+  try {
+    const result = await fetchYahooChart(parameters.symbol, "1y", fetchImpl);
     const timestamps: unknown[] = Array.isArray(result?.timestamp) ? result.timestamp : [];
     const rawCloses: unknown[] = Array.isArray(result?.indicators?.quote?.[0]?.close) ? result.indicators.quote[0].close : [];
     const history: PricePoint[] = [];
@@ -210,7 +222,5 @@ export async function fetchFinanceProjection(parameters: ProjectionParameters, f
   } catch (error) {
     if (error instanceof FinanceDataError) throw error;
     throw new FinanceDataError("Yahoo Finance is temporarily unavailable", "upstream_unavailable", { cause: error });
-  } finally {
-    clearTimeout(timeout);
   }
 }

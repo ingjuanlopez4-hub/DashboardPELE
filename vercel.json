@@ -9,6 +9,7 @@
   ],
   "routes": [
     { "src": "^/api/projection$", "dest": "/api/projection.ts" },
+    { "src": "^/api/compare$", "dest": "/api/compare.ts" },
     { "src": "^/api/(.*)$", "dest": "/api/$1.js" },
     { "src": "^/assets/(.*)$", "dest": "/web/assets/$1" },
     { "src": "^/$", "dest": "/web/index.html" }

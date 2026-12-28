@@ -20,7 +20,7 @@
 
 ## Portafolio (`localStorage`, clave `pele-paper-v1`)
 
-`cash`, `positions`, `orders`, `trades`, `decisions` y `equity`, siempre en USDC. La clave `pele-currency` solo cambia la presentación.
+`cash`, `positions`, `orders`, `trades`, `decisions` y `equity`, siempre en USDC. La clave `pele-currency` solo cambia la presentación. `pele-decision-alerts-v1` guarda los avisos y las condiciones activas.
 
 ## Historial (SQLite, tabla `orderbook_snapshots`)
 

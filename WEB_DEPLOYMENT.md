@@ -15,6 +15,8 @@ static dashboard and short-lived Node.js functions for public analysis only.
 - `api/health.js`: lightweight Node.js liveness endpoint.
 - `api/projection.ts`: validated Yahoo Finance proxy and TypeScript GBM endpoint for
   symbol projections. Responses are edge-cached for five minutes.
+- `api/compare.ts`, `serverless/asset-comparison.ts`: returns and correlation of 2 to 5
+  Yahoo symbols over common sessions, in one currency. Edge-cached for one hour.
 - `serverless/finance-projection.ts`: credential-free Yahoo historical-price client,
   annualized calibration, seeded simulation, histogram and threshold probabilities.
 

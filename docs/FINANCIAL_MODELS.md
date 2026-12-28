@@ -24,3 +24,11 @@ El bot y el backtest suponen una tasa de 0,05 y exponente 1. Es la tasa más alt
 ## Activos de Yahoo
 
 Movimiento browniano geométrico calibrado con un año de cierres. Las sesiones por año se miden en la serie y el horizonte son días naturales. Extrapola la tendencia pasada, que es muy ruidosa, y no incluye dividendos.
+
+## Comparación de activos
+
+- Cada cierre se asigna a su fecha en la bolsa de origen. La sesión de hoy se descarta porque puede seguir abierta.
+- Solo se usan fechas con precio, y tipo de cambio, para todos. Mínimo 31.
+- `valor = precio / tipo de su moneda por USD × tipo de la moneda común por USD`, con el tipo de cada día. Sin tipo de cambio no se compara.
+- Correlación de Pearson de los cambios logarítmicos entre fechas comunes, con intervalo de Fisher del 95 %.
+- Usa el cierre ajustado por dividendos cuando Yahoo lo publica; si no, lo avisa.

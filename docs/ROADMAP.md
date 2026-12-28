@@ -11,10 +11,10 @@
 | 6 Riesgo | Hecha en simulación | Correlación entre eventos |
 | 7 Motor de decisión | Hecha | Señal independiente validada |
 | 8 Interfaz | Hecha | Sincronizar `DESIGN.md` |
-| 9 Activos | Parcial | Comparación, correlación, dividendos |
+| 9 Activos | Hecha | Comprobar la comparación con datos vivos de Yahoo |
 | 10 Copiloto | Bloqueada | Clave de OpenAI |
 | 11 Aprendizaje | Hecha | Repetir `evaluate` cuando haya más datos |
-| 12 Alertas | Parcial | Solo precio, actividad y spread |
+| 12 Alertas | Hecha en el navegador | Avisos de valor y riesgo con la página cerrada |
 | 13 Producción | Parcial | Registro central, límites de uso |
 | 14 Calidad | Parcial | Carga y pruebas de contrato periódicas |
 | 15 MVP | No cumplido | T-20 |

@@ -19,6 +19,7 @@ Lee `PROGRESS.md` y `docs/TASKS.md` antes de empezar. `PELE_MASTER_PROMPT.md` co
 | `web/assets/finance.js` | Costes, comisiones, ejecución contra el libro y valor esperado |
 | `web/assets/decision.js` | Motor de decisión, límites de riesgo y sensibilidad |
 | `web/assets/portfolio.js` | Libro contable simulado, liquidación y métricas |
+| `web/assets/alerts.js` | Avisos por valor esperado y riesgo |
 | `web/assets/desk.js` | Las tres pantallas |
 | `serverless/`, `api/` | Clientes de Gamma, CLOB y Yahoo |
 | `src/analytics/statistics.py` | Estadística común de los backtests |

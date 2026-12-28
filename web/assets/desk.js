@@ -2,8 +2,9 @@
 
 /* Decision center, opportunity analyzer and paper portfolio screens. */
 (function exposeDesk(root) {
-  const { PeleFinance: finance, PeleDecision: engine, PelePortfolio: paper } = root;
+  const { PeleFinance: finance, PeleDecision: engine, PelePortfolio: paper, PeleAlerts: alerts } = root;
   const STORAGE_KEY = "pele-paper-v1";
+  const ALERTS_KEY = "pele-decision-alerts-v1";
   const DEFAULT_CASH = 1000;
   const $ = selector => document.querySelector(selector);
 
@@ -85,6 +86,26 @@
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { session.volatile = true; }
   }
 
+  /* Storage is the reference, so that two tabs do not repeat an alert. */
+  let alertState = alerts.empty();
+  function loadAlerts() {
+    try { alertState = alerts.restore(JSON.parse(localStorage.getItem(ALERTS_KEY))); } catch { /* keep those of this session */ }
+  }
+  function saveAlerts(next) {
+    alertState = next;
+    try { localStorage.setItem(ALERTS_KEY, JSON.stringify(next)); } catch { /* shown until the page closes */ }
+  }
+  function checkAlerts() {
+    if (session.damaged) return;
+    loadAlerts();
+    const { decisions, positions, orders } = session.state;
+    const eventNames = Object.fromEntries([...positions, ...orders].map(item => [item.eventId, item.question]));
+    saveAlerts(alerts.update(alertState, [
+      ...alerts.valueSignals({ decisions, positions, markets: cache.markets, books: usableBooks(), isOpen: market => PeleMarketMath.classifyLifecycle(market).code === "open" }),
+      ...alerts.riskSignals({ risk: paper.exposure(session.state, valuation()), eventNames })
+    ], now()));
+  }
+
   const feesByToken = () => Object.fromEntries([...cache.markets.values()].flatMap(market => market.clobTokenIds.map(token => [token, market.fees])));
   const usableBooks = () => Object.fromEntries(Object.entries(cache.books).filter(([, book]) => Date.now() - Date.parse(book.fetchedAt) < 10 * 60000));
   const valuation = () => paper.valuation(session.state, usableBooks(), feesByToken());
@@ -133,7 +154,7 @@
     const openOrders = session.state.orders.filter(order => order.status === "open");
     const pending = session.state.decisions.filter(item => !item.result);
     const ids = [...new Set([...session.state.positions, ...openOrders, ...pending].map(item => item.conditionId))];
-    if (!ids.length) { cache.refreshedAt = now(); renderAll(); return; }
+    if (!ids.length) { cache.refreshedAt = now(); checkAlerts(); renderAll(); return; }
     cache.refreshing = true;
     cache.error = null;
     renderStatus();
@@ -156,6 +177,7 @@
         return value.complete ? paper.markEquity(matched, value.equity, now()) : matched;
       });
       cache.refreshedAt = now();
+      checkAlerts();
     } catch (error) {
       cache.error = error instanceof paper.PortfolioError ? error.message : "No se pudieron actualizar los precios. Se conservan los últimos datos.";
     } finally {
@@ -203,11 +225,14 @@
     $("#priorities").replaceChildren(...items.length
       ? items.map(([text, href]) => h("li", null, h("a", { href }, text)))
       : [h("li", { class: "quiet" }, session.state.positions.length ? "Nada requiere acción en tus posiciones." : "Sin posiciones simuladas. Elige un mercado del radar y analízalo.")]);
+    $("#alert-clear").hidden = !alertState.events.length;
+    $("#decision-alerts").replaceChildren(...alertState.events.length
+      ? alertState.events.slice(0, 10).map(event => h("li", null, h("a", { href: event.href }, h("span", null, h("small", null, time(event.at)), event.label))))
+      : [h("li", { class: "quiet" }, "Sin avisos. Aparecerán cuando un mercado con tu estimación llegue a un 5 % de retorno esperado, convenga vender una posición o superes un límite de riesgo.")]);
     const latest = new Map(session.state.decisions.filter(item => !item.result && item.probability !== null).map(item => [item.tokenId, item]));
     const rows = [...latest.values()].map(item => {
       const market = cache.markets.get(item.conditionId);
-      // Without a full book this is a one-share quote: the NO ask mirrors the YES bid.
-      const ask = !market ? null : item.outcomeIndex === market.yesIndex ? market.bestAsk : market.bestBid === null ? null : 1 - market.bestBid;
+      const ask = alerts.indicativeAsk(market, item.outcomeIndex);
       const current = market ? finance.expectedValue(finance.indicativeExecution(ask, market.fees), item.probability) : { status: "insufficient_data" };
       const days = (Date.parse(item.endDate) - Date.now()) / 86400000;
       return { item, market, ask, current, days };
@@ -615,6 +640,7 @@
     try {
       const fresh = paper.create(form.elements.capital.value);
       session.damaged = null;
+      saveAlerts(alerts.empty());
       session.state = fresh;
       if (!session.volatile) try { localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh)); } catch { session.volatile = true; }
       form.elements.confirm.value = "";
@@ -624,12 +650,14 @@
     } catch (error) { output.textContent = errorText(error); }
   });
   root.addEventListener("hashchange", route);
-  root.addEventListener("storage", event => { if (event.key === STORAGE_KEY) { load(); renderAll(); } });
+  root.addEventListener("storage", event => { if (event.key === STORAGE_KEY || event.key === ALERTS_KEY) { load(); loadAlerts(); renderAll(); } });
+  $("#alert-clear").addEventListener("click", () => { loadAlerts(); saveAlerts({ ...alertState, events: [] }); renderAll(); $("#alerts-heading").focus(); });
   setInterval(() => { if (document.visibilityState === "visible" && view.name === "analizar" && view.marketId && !$("#analyzer").hidden) loadBook(); }, 15000);
   setInterval(() => { if (document.visibilityState === "visible") refreshPortfolio(); }, 60000);
 
   load();
-  root.PeleDesk = { marketsLoaded };
+  loadAlerts();
+  root.PeleDesk = { marketsLoaded, h, table, pct, signedPct, tone };
   route();
   if (view.name !== "portafolio") refreshPortfolio();
   let currency = null;

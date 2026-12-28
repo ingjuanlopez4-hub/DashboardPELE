@@ -14,14 +14,16 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Atkinson+Hyperlegible:wght@400;700&family=Azeret+Mono:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/styles.css?v=10">
-  <link rel="stylesheet" href="/assets/desk.css?v=1">
+  <link rel="stylesheet" href="/assets/desk.css?v=2">
   <script src="/assets/market-math.js?v=6" defer></script>
   <script src="/assets/finance.js?v=1" defer></script>
   <script src="/assets/decision.js?v=1" defer></script>
   <script src="/assets/portfolio.js?v=1" defer></script>
-  <script src="/assets/desk.js?v=1" defer></script>
+  <script src="/assets/alerts.js?v=1" defer></script>
+  <script src="/assets/desk.js?v=2" defer></script>
   <script src="/assets/watch.js?v=2" defer></script>
   <script src="/assets/app.js?v=10" defer></script>
+  <script src="/assets/compare.js?v=1" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#markets">Saltar a mercados</a>
@@ -59,6 +61,10 @@
         <section aria-labelledby="priorities-title">
           <h2 id="priorities-title">Alertas prioritarias</h2>
           <ul class="priorities" id="priorities"></ul>
+          <h2 id="alerts-heading" tabindex="-1">Avisos recientes</h2>
+          <p class="desk-note">Se comprueban cada minuto con la página visible. Un aviso no se repite hasta que su causa desaparece.</p>
+          <ul class="priorities" id="decision-alerts"></ul>
+          <button type="button" class="secondary-button" id="alert-clear" hidden>Borrar avisos</button>
         </section>
         <section class="sample-health" id="sample-health" aria-label="Estado de las fuentes de datos">
           <div class="sample-health-heading"><span>Fuente de mercados</span><strong id="sample-status">Conectando</strong></div>
@@ -246,6 +252,24 @@
               <div><div id="projection-chart" class="projection-chart" role="img" aria-label="Distribución simulada de precios terminales"></div><div id="projection-range" class="projection-range"></div></div>
               <p id="projection-meta" class="projection-meta"></p>
             </div>
+          </section>
+        </details>
+
+        <details class="secondary-layer" id="assets-layer">
+          <summary><span><small>Herramienta independiente</small><strong>Comparación de activos</strong></span><em>Rendimiento y correlación en una moneda</em></summary>
+          <section class="asset-lab" aria-labelledby="assets-title">
+            <header>
+              <div><p class="signal-kicker">Yahoo Finance / cierres diarios</p><h3 id="assets-title">¿Se mueven juntos?</h3></div>
+              <p>Usa solo las fechas con precio para todos y convierte cada cierre con el tipo de cambio de ese día.</p>
+            </header>
+            <form id="assets-form" class="projection-form">
+              <label><span>De 2 a 5 símbolos, con comas</span><input name="symbols" value="AAPL, BTC-USD" maxlength="80" required autocomplete="off"></label>
+              <label><span>Moneda común</span><select name="currency"><option value="USD">USD</option><option value="MXN">MXN</option><option value="EUR">EUR</option></select></label>
+              <label><span>Periodo</span><select name="range"><option value="1y">1 año</option><option value="5y">5 años</option></select></label>
+              <button type="submit">Comparar</button>
+            </form>
+            <div id="assets-status" class="projection-status" role="status" aria-live="polite">Escribe los símbolos de Yahoo Finance y pulsa «Comparar».</div>
+            <div id="assets-results" class="desk nested" hidden></div>
           </section>
         </details>
       </div>
