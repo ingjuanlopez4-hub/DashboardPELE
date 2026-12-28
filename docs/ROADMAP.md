@@ -10,7 +10,7 @@
 | 5 Paper trading | Hecha en el navegador | Cuentas y sincronización |
 | 6 Riesgo | Hecha en simulación | — |
 | 7 Motor de decisión | Hecha | Señal independiente validada |
-| 8 Interfaz | Hecha | Sincronizar `DESIGN.md` |
+| 8 Interfaz | Hecha | — |
 | 9 Activos | Hecha | — |
 | 10 Copiloto | Bloqueada | Clave de OpenAI |
 | 11 Aprendizaje | Hecha | Repetir `evaluate` cuando haya más datos |

@@ -31,4 +31,5 @@
 | T-34 | P1 | Las órdenes límite pendientes respetan los límites de pérdida | T-11 | VERIFIED | No compran con las compras bloqueadas | `correlation.test.js`, `flow.e2e.js` |
 | T-35 | P2 | Posiciones de eventos distintos que se mueven juntas | T-21 | VERIFIED | Caso calculado a mano; sin datos no hay cifra | `correlation.test.js`, `flow.e2e.js`; 24 mercados reales |
 | T-36 | P2 | Comprobar los contratos de las fuentes | — | VERIFIED | Un cambio falla; una fuente caída se declara | `check-sources.test.js`; 16 comprobaciones reales correctas |
+| T-37 | P1 | Pérdida diaria y stop-loss del bot en modo real (A-30, A-31) | autorización | BLOCKED | Comprobado con órdenes reales | No afecta a la simulación |
 | T-30 | P4 | Copiloto con OpenAI | clave | BLOCKED | Cita fuentes; PELE funciona sin él | — |

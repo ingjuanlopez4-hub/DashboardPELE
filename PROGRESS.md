@@ -32,8 +32,9 @@ Ver `docs/KNOWN_ISSUES.md`.
 ## Bloqueos reales
 
 - **T-20 PostgreSQL:** requiere que elijas proveedor y crees la cuenta.
+- **T-37 Modo real del bot:** solo se puede comprobar con operaciones reales, que están prohibidas. No debe usarse.
 - **T-30 Copiloto:** requiere una clave de OpenAI y aceptar su coste.
 
 ## Próxima tarea
 
-Las tareas sin bloqueo están terminadas. Siguen T-20 y T-30, que dependen de ti.
+Las tareas sin bloqueo están terminadas. Siguen T-20, T-30 y T-37, que dependen de ti.
