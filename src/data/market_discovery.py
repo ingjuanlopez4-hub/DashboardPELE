@@ -7,7 +7,7 @@ import math
 import os
 import random
 import time
-from decimal import Decimal, ROUND_HALF_EVEN
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 from typing import Any, Optional
 
 import aiohttp
@@ -48,6 +48,19 @@ MAX_RETRIES = 3
 BASE_BACKOFF_S = 1.0
 
 
+def sorted_levels(levels: Any, descending: bool) -> list[dict[str, Any]]:
+    """Valid price levels, best price first."""
+    valid: list[tuple[Decimal, dict[str, Any]]] = []
+    for level in levels or []:
+        try:
+            price, size = Decimal(str(level["price"])), Decimal(str(level["size"]))
+        except (InvalidOperation, KeyError, TypeError):
+            continue
+        if 0 < price < 1 and size > 0:
+            valid.append((price, level))
+    return [level for _, level in sorted(valid, key=lambda item: item[0], reverse=descending)]
+
+
 class MarketDiscoveryManager:
     def __init__(
         self,
@@ -82,7 +95,7 @@ class MarketDiscoveryManager:
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
-                headers={"User-Agent": "PolymarketBot/1.0"}
+                headers={"User-Agent": "PolymarketBot/1.0"}, trust_env=True,
             )
         return self._session
 
@@ -252,8 +265,10 @@ class MarketDiscoveryManager:
         if not data or not isinstance(data, dict):
             return snap
 
-        bids = data.get("bids", [])
-        asks = data.get("asks", [])
+        # The CLOB lists levels from worst to best: reading the first five took
+        # the far end of the book for the best price.
+        bids = sorted_levels(data.get("bids"), descending=True)
+        asks = sorted_levels(data.get("asks"), descending=False)
 
         best_bid = Decimal("0")
         best_ask = Decimal("0")

@@ -7,6 +7,9 @@ const CLOB_BOOK_URL = "https://clob.polymarket.com/book";
 const DATA_API_URL = "https://data-api.polymarket.com";
 const DEFAULT_LIMIT = 60;
 const MAX_LIMIT = 100;
+// Range → bucket width in seconds. Points wider than 30 min are published hours
+// late, so the full range is completed with the last day.
+const HISTORY_RANGES = { "1d": 300, "1w": 1800, "1m": 1800, max: 10800 };
 const TIMEOUT_MS = 10000;
 const ANALYTICS_TIMEOUT_MS = 5000;
 const ANALYTICS_BATCH_SIZE = 20;
@@ -674,7 +677,45 @@ async function fetchOrderBook(tokenId, fetchImpl = globalThis.fetch) {
   };
 }
 
+/* Past prices of one contract. The final point of the source (resolution 0) is
+   the settlement or the last trade, not an interval, so it is left out. */
+async function fetchPricePoints(tokenId, range, resolution, fetchImpl) {
+  const url = new URL("/v2/prices-history", DATA_API_URL);
+  url.search = new URLSearchParams({ token_id: tokenId, interval: range, bucket_seconds: String(resolution), limit: "10000" });
+  let payload;
+  try {
+    const response = await fetchImpl(url, {
+      headers: { Accept: "application/json", "User-Agent": "PELE-dashboard/1.0" },
+      signal: AbortSignal.timeout(TIMEOUT_MS)
+    });
+    if (!response.ok) throw new Error(`Data API status ${response.status}`);
+    payload = await response.json();
+  } catch (error) {
+    throw new MarketDataError("Price history is temporarily unavailable", { cause: error });
+  }
+  if (!Array.isArray(payload?.data)) throw new MarketDataError("Data API returned an unexpected price history");
+  return payload.data
+    .filter(point => point?.resolution_seconds > 0 && Number.isInteger(point.timestamp) && typeof point.price === "number" && point.price >= 0 && point.price <= 1)
+    .map(point => [point.timestamp, point.price])
+    .sort((left, right) => left[0] - right[0]);
+}
+
+async function fetchPriceHistory(tokenId, range, fetchImpl = globalThis.fetch) {
+  const resolution = HISTORY_RANGES[range];
+  const [points, recent] = await Promise.all([
+    fetchPricePoints(tokenId, range, resolution, fetchImpl),
+    range === "max" ? fetchPricePoints(tokenId, "1d", 1800, fetchImpl) : []
+  ]);
+  const last = points.at(-1)?.[0] ?? 0;
+  points.push(...recent.filter(([timestamp]) => timestamp > last));
+  return {
+    status: points.length > 1 ? "available" : "unavailable", tokenId, range, resolutionSeconds: resolution,
+    points, source: "polymarket_data_api", fetchedAt: new Date().toISOString()
+  };
+}
+
 module.exports = {
+  HISTORY_RANGES,
   DEFAULT_LIMIT,
   MAX_LIMIT,
   MarketDataError,
@@ -688,6 +729,7 @@ module.exports = {
   fetchMarkets,
   fetchMarketsById,
   fetchOrderBook,
+  fetchPriceHistory,
   normalizeMarket,
   normalizeRegionalSources
 };

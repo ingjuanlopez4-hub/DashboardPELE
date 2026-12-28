@@ -614,9 +614,7 @@ class TestStrategyBacktestRunner:
             assert result.total_trades == 2
             assert result.net_pnl > 0
             assert runner._generate_signal.call_count == 2
-            assert runner._generate_signal.call_args_list[-1].kwargs[
-                "price_history"
-            ] == [Decimal("0.40"), Decimal("0.40")]
+            assert list(runner._generate_signal.call_args_list[-1].kwargs["price_history"]) == [0.40, 0.40]
 
             stored = await db.get_all_trades()
             assert len(stored) == 2
@@ -666,7 +664,9 @@ class TestRobustnessAnalyzer:
         equity = [Decimal("10000"), Decimal("10100"), Decimal("9900"), Decimal("10200"), Decimal("10300")]
 
         result = asyncio.run(analyzer.monte_carlo_equity(equity, n_simulations=50))
-        assert "curves" in result
+        # The bands start at the initial equity and never cross.
+        assert result["lower_99"][0] == result["upper_99"][0] == 10000
+        assert all(low <= high for low, high in zip(result["lower_95"], result["upper_95"]))
         assert "upper_95" in result
         assert "lower_95" in result
         assert len(result["upper_95"]) == len(equity)

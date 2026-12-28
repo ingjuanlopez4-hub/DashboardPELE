@@ -17,7 +17,7 @@ Base: `1b570c0`. Estado: C = corregido y probado, A = abierto.
 | A-11 | P1 | `eth-typing` sin fijar rompe instalaciones y Docker | C |
 | A-12 | P1 | Los mercados v2 publican otro campo de resolución y pagos intermedios | C |
 | A-13 | P1 | Gamma ya no envía `category`; se deducía por palabras clave | C |
-| A-14 | P1 | Sin historial propio de precios ni libros | A |
+| A-14 | P1 | Sin historial propio de precios ni libros (resuelto en T-21) | A |
 | A-15 | P1 | Portafolio solo en el navegador, sin cuentas | A |
 | A-16 | P1 | No existe ningún modelo de probabilidad validado | A |
 | A-17 | P2 | Backtest por mercados en serie, no como cartera simultánea | A |

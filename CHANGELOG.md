@@ -17,7 +17,11 @@
 - Una instalación limpia fallaba: `eth-typing` 5 es incompatible con `web3` 6. También afectaba al `Dockerfile`.
 - La política de seguridad bloqueaba las tipografías.
 
+- El bot leía los libros al revés: tomaba los peores niveles por los mejores (0,01/0,995 en lugar de 0,944/0,945). Las filas guardadas antes se conservan, pero ya no se usan.
+- La prueba estadística habría necesitado varios GB con miles de operaciones.
+
 ### Añadido
+- Historial de precios y libros: `scripts/history.py` y gráfico en el Analizador (`/api/history`).
 - Centro de decisión, Analizador y Portafolio simulado.
 - Ejecución contra el libro real, comisiones por mercado y límites de riesgo.
 - Importes en USD o MXN con tipo de cambio fechado.

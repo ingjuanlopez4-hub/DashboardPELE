@@ -58,7 +58,7 @@
   // ── Persistence ─────────────────────────────────────────────────────────
   const session = { state: null, damaged: null, volatile: false };
   const cache = { markets: new Map(), books: {}, missing: new Set(), refreshedAt: null, error: null, refreshing: false };
-  const view = { name: "centro", marketId: null, outcomeIndex: 0, sample: [], sampleState: "loading", book: null, bookError: null, bookRequest: 0, analysis: null };
+  const view = { name: "centro", marketId: null, outcomeIndex: 0, sample: [], sampleState: "loading", book: null, bookError: null, bookRequest: 0, historyRequest: 0, analysis: null };
 
   function load() {
     if (session.volatile) return;
@@ -267,11 +267,34 @@
     $("#analyzer-rules").textContent = market.description || "Polymarket no publicó las reglas en esta fuente.";
     $("#analyzer-links").replaceChildren(h("a", { href: market.url, target: "_blank", rel: "noopener noreferrer" }, "Ver reglas oficiales en Polymarket"));
     $("#ticket-outcomes").replaceChildren(...market.outcomes.map((outcome, index) => h("label", null,
-      h("input", { type: "radio", name: "outcome", value: index, checked: index === view.outcomeIndex, onchange: () => { view.outcomeIndex = index; view.book = null; ticket().probability.value = ""; renderAnalysis(); loadBook(); } }),
+      h("input", { type: "radio", name: "outcome", value: index, checked: index === view.outcomeIndex, onchange: () => { view.outcomeIndex = index; view.book = null; ticket().probability.value = ""; renderAnalysis(); loadBook(); loadHistory(); } }),
       h("span", null, label(outcome)))));
     $("#analyzer").hidden = false;
     renderAnalysis();
+    loadHistory();
     await loadBook();
+  }
+
+  async function loadHistory() {
+    const market = cache.markets.get(view.marketId);
+    const token = market?.clobTokenIds?.[view.outcomeIndex];
+    const range = $("#history-range input:checked").value;
+    const request = view.historyRequest += 1;
+    const show = (...content) => $("#history").replaceChildren(...content);
+    $("#history-title").textContent = `Historial de precio: ${label(market.outcomes[view.outcomeIndex] || "")}`;
+    if (!token) return show(h("p", { class: "empty-state" }, "El mercado no publica contratos negociables."));
+    show(h("p", { class: "empty-state" }, "Cargando historial…"));
+    let history;
+    try { history = await getJson(`/api/history?token=${token}&range=${range}`); } catch { history = null; }
+    if (request !== view.historyRequest) return;
+    if (!history) return show(h("p", { class: "empty-state" }, "El historial no responde. "), h("button", { type: "button", class: "secondary-button", onclick: loadHistory }, "Reintentar"));
+    if (history.status !== "available") return show(h("p", { class: "empty-state" }, "Todavía no hay precios suficientes en este periodo."));
+    const points = history.points.map(([seconds, value]) => ({ at: new Date(seconds * 1000).toISOString(), value }));
+    const change = (points.at(-1).value - points[0].value) * 100;
+    const step = history.resolutionSeconds >= 3600 ? `${history.resolutionSeconds / 3600} h` : `${history.resolutionSeconds / 60} min`;
+    show(lineChart(points, pct, "Probabilidad implícita"),
+      h("p", { class: "desk-note" }, `Cambio en el periodo: ${change > 0 ? "+" : ""}${decimal.format(change)} pp. Un precio cada ${step}${history.range === "max" ? " (30 min en el último día)" : ""}, sin compra ni venta: no indica a cuánto podrías operar. Fuente: Polymarket.`),
+      h("details", null, h("summary", null, "Ver los últimos precios"), table("Últimos precios del periodo", ["Hora", "Probabilidad"], points.slice(-24).reverse().map(point => [time(point.at), pct(point.value)]), "")));
   }
 
   async function loadBook() {
@@ -398,8 +421,8 @@
   }
 
   // ── Portfolio ───────────────────────────────────────────────────────────
-  function equityChart(points) {
-    if (points.length < 2) return h("p", { class: "empty-state" }, "La curva aparece cuando cambia el valor del portafolio.");
+  /* One series over time, read with the pointer or the arrow keys. */
+  function lineChart(points, format, name) {
     const values = points.map(point => point.value);
     const low = Math.min(...values);
     const range = Math.max(...values) - low || 1;
@@ -411,18 +434,42 @@
     svg.setAttribute("viewBox", "0 0 600 160");
     svg.setAttribute("preserveAspectRatio", "none");
     svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", `Patrimonio de ${money(values[0])} a ${money(values.at(-1))}; mínimo ${money(low)}, máximo ${money(Math.max(...values))}`);
+    svg.setAttribute("aria-label", `${name} de ${format(values[0])} a ${format(values.at(-1))}; mínimo ${format(low)}, máximo ${format(Math.max(...values))}`);
+    svg.setAttribute("tabindex", "0");
     const line = document.createElementNS(namespace, "polyline");
     line.setAttribute("points", points.map(point => place(point).join(",")).join(" "));
-    svg.append(line);
-    const readout = h("p", { class: "chart-readout" }, `${time(points.at(-1).at)} · ${money(values.at(-1))}`);
+    const cursor = document.createElementNS(namespace, "line");
+    cursor.setAttribute("y1", "0");
+    cursor.setAttribute("y2", "160");
+    svg.append(line, cursor);
+    const readout = h("p", { class: "chart-readout" });
+    let selected;
+    const select = index => {
+      selected = Math.max(0, Math.min(points.length - 1, index));
+      const [x] = place(points[selected]);
+      cursor.setAttribute("x1", x);
+      cursor.setAttribute("x2", x);
+      readout.textContent = `${time(points[selected].at)} · ${format(values[selected])}`;
+    };
+    select(points.length - 1);
     svg.addEventListener("pointermove", event => {
       const box = svg.getBoundingClientRect();
       const x = (event.clientX - box.left) / box.width * 600;
-      const nearest = points.reduce((best, point) => Math.abs(place(point)[0] - x) < Math.abs(place(best)[0] - x) ? point : best);
-      readout.textContent = `${time(nearest.at)} · ${money(nearest.value)}`;
+      select(points.reduce((best, point, index) => Math.abs(place(point)[0] - x) < Math.abs(place(points[best])[0] - x) ? index : best, 0));
     });
-    return h("figure", { class: "equity" }, h("div", { class: "equity-scale" }, h("span", null, money(Math.max(...values))), h("span", null, money(low))), svg, readout);
+    svg.addEventListener("keydown", event => {
+      const move = { ArrowLeft: selected - 1, ArrowRight: selected + 1, Home: 0, End: points.length - 1 }[event.key];
+      if (move === undefined) return;
+      event.preventDefault();
+      select(move);
+      svg.setAttribute("aria-description", readout.textContent);
+    });
+    return h("figure", { class: "equity" }, h("div", { class: "equity-scale" }, h("span", null, format(Math.max(...values))), h("span", null, format(low))), svg, readout);
+  }
+
+  function equityChart(points) {
+    if (points.length < 2) return h("p", { class: "empty-state" }, "La curva aparece cuando cambia el valor del portafolio.");
+    return lineChart(points, money, "Patrimonio");
   }
 
   function act(operation) {
@@ -535,6 +582,7 @@
     renderAll();
   }
 
+  $("#history-range").addEventListener("change", loadHistory);
   $("#analyzer-select").addEventListener("change", event => { location.hash = event.target.value ? `#analizar/${event.target.value}` : "#analizar"; });
   $("#ticket").addEventListener("input", renderAnalysis);
   $("#ticket").addEventListener("submit", event => {

@@ -1,7 +1,7 @@
 # Arquitectura
 
 ```
-Navegador (web/) ── /api/markets, /api/book ──> Gamma y CLOB de Polymarket
+Navegador (web/) ── /api/markets, /api/book, /api/history ──> Gamma, CLOB y Data API de Polymarket
        │         └─ /api/projection ──────────> Yahoo Finance
        └─ localStorage: portafolio y vigilancia
 

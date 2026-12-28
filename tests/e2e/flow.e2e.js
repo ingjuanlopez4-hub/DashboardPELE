@@ -11,7 +11,7 @@ const { chromium, devices } = require("playwright");
 
 const id = digit => `0x${digit.repeat(64)}`;
 const inDays = days => new Date(Date.now() + days * 86400000).toISOString();
-const upstream = { resolved: false, booksDown: false, ratesDown: false, requests: 0 };
+const upstream = { resolved: false, booksDown: false, ratesDown: false, historyDown: false, requests: 0 };
 
 function gammaMarket(digit, question, extra = {}) {
   return {
@@ -41,6 +41,13 @@ globalThis.fetch = async (input, options) => {
     if (upstream.booksDown) return json({}, 503);
     return json({ asset_id: url.searchParams.get("token_id"), timestamp: String(Date.now()), bids: [{ price: "0.48", size: "900" }, { price: "0.49", size: "500" }], asks: [{ price: "0.51", size: "800" }, { price: "0.50", size: "500" }] });
   }
+  if (url.hostname === "data-api.polymarket.com" && url.pathname === "/v2/prices-history") {
+    if (upstream.historyDown) return json({}, 503);
+    const width = Number(url.searchParams.get("bucket_seconds"));
+    const end = Math.floor(Date.now() / 1000);
+    const data = Array.from({ length: 100 }, (_, index) => ({ timestamp: end - (100 - index) * width, price: 0.3 + index / 500, resolution_seconds: width }));
+    return json({ data: [...data, { timestamp: end, price: 1, resolution_seconds: 0 }] });
+  }
   if (url.hostname === "query1.finance.yahoo.com") {
     if (upstream.ratesDown) return json({}, 503);
     const seconds = Math.floor(Date.now() / 1000);
@@ -62,7 +69,7 @@ for (const [name, context] of [
   ["android", devices["Pixel 7"]], ["small", { viewport: { width: 320, height: 640 } }]
 ]) {
   test(`analyse, simulate, settle and review on ${name}`, async () => {
-    Object.assign(upstream, { resolved: false, booksDown: false, ratesDown: false });
+    Object.assign(upstream, { resolved: false, booksDown: false, ratesDown: false, historyDown: false });
     const server = createWebServer();
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     const browser = await chromium.launch();
@@ -91,6 +98,18 @@ for (const [name, context] of [
       await page.locator(".market-card").filter({ hasText: "tasa de referencia" }).locator(".analyze-link").click();
       await page.locator('.verdict[data-status="WATCH"]').waitFor();
       assert.equal(await page.locator("#ticket-simulate").isDisabled(), true);
+      const readout = page.locator("#history .chart-readout");
+      await readout.waitFor();
+      assert.match(await readout.innerText(), /49,8/);
+      await page.locator("#history svg").focus();
+      await page.keyboard.press("Home");
+      assert.match(await readout.innerText(), /30/);
+      upstream.historyDown = true;
+      await page.locator("#history-range").getByText("1 día").click();
+      await page.getByText("El historial no responde").waitFor();
+      upstream.historyDown = false;
+      await page.locator("#history").getByRole("button", { name: "Reintentar" }).click();
+      await page.getByText("Un precio cada 5 min").waitFor();
       await page.fill('[name="probability"]', "70");
       await page.locator('.verdict[data-status="ANALYZE"]').waitFor();
       await page.fill('#ticket [name="capital"]', "500");

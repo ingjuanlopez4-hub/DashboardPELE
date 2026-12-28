@@ -19,7 +19,7 @@
 | T-15 | P2 | Anualización por activo | — | VERIFIED | 365 cripto, ~252 bolsa | `finance-projection.test.ts` |
 | T-16 | P2 | Importes en MXN | T-10 | IMPLEMENTED | Tipo real en el navegador | E2E sintético; en vivo Yahoo respondió 429 |
 | T-20 | P1 | PostgreSQL y cuentas | proveedor | BLOCKED | Migraciones y aislamiento por usuario | — |
-| T-21 | P1 | Historial de precios y libros | T-20 o disco | TODO | Serie con hora de la fuente | — |
+| T-21 | P1 | Historial de precios y libros | disco | VERIFIED | Serie con hora de la fuente | `test_history.py`, `web-api.test.js`, `flow.e2e.js`; descarga real de 80 mercados |
 | T-22 | P1 | Backtest de cartera simultánea | T-21 | TODO | Capital compartido entre mercados | — |
 | T-23 | P2 | Referencias simples y calibración | T-21 | TODO | Comparación fuera de muestra | — |
 | T-24 | P2 | Champion/Challenger | T-23 | TODO | Cambio solo con evidencia | — |

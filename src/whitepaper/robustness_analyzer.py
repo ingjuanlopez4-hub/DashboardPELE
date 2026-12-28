@@ -39,7 +39,6 @@ class RobustnessResults:
     value_at_risk_95: Optional[float] = None
     expected_shortfall_95: Optional[float] = None
 
-    mc_equity_curves: list[list[float]] = field(default_factory=list)
     mc_upper_95: list[float] = field(default_factory=list)
     mc_lower_95: list[float] = field(default_factory=list)
     mc_upper_99: list[float] = field(default_factory=list)
@@ -84,7 +83,6 @@ class RobustnessAnalyzer:
             results.value_at_risk_95, results.expected_shortfall_95 = tail
 
         bands = await self.monte_carlo_equity(backtest_results.equity_curve)
-        results.mc_equity_curves = bands["curves"]
         for name in ("upper_95", "lower_95", "upper_99", "lower_99"):
             setattr(results, f"mc_{name}", bands[name])
 
@@ -98,20 +96,22 @@ class RobustnessAnalyzer:
         equity_curve: list[Decimal],
         n_simulations: int = 1000,
     ) -> dict[str, Any]:
-        """Bootstrap alternative equity curves and their pointwise bands."""
+        """Pointwise bands of bootstrapped equity curves."""
         if len(equity_curve) < 5:
             logger.warning("Too few equity points (%d) for bootstrap bands", len(equity_curve))
-            return {"curves": [], "upper_95": [], "lower_95": [], "upper_99": [], "lower_99": []}
+            return {"upper_95": [], "lower_95": [], "upper_99": [], "lower_99": []}
 
         equity = np.array([float(value) for value in equity_curve])
         returns = equity[1:] / equity[:-1] - 1.0
         block = max(1, round(len(returns) ** (1 / 3)))
-        samples = block_resamples(returns, n_simulations, block, np.random.default_rng(self._seed))
-        growth = np.cumprod(1.0 + samples, axis=1)
-        curves = equity[0] * np.hstack([np.ones((n_simulations, 1)), growth])
-        low99, low95, high95, high99 = np.percentile(curves, [0.5, 2.5, 97.5, 99.5], axis=0)
+        current = np.full((n_simulations, 1), equity[0])
+        bands = [np.full((4, 1), equity[0])]
+        for samples in block_resamples(returns, n_simulations, block, np.random.default_rng(self._seed)):
+            curves = current * np.cumprod(1.0 + samples, axis=1)
+            current = curves[:, -1:]
+            bands.append(np.percentile(curves, [0.5, 2.5, 97.5, 99.5], axis=0))
+        low99, low95, high95, high99 = np.hstack(bands)
         return {
-            "curves": curves.tolist(),
             "upper_95": high95.tolist(), "lower_95": low95.tolist(),
             "upper_99": high99.tolist(), "lower_99": low99.tolist(),
         }
@@ -139,7 +139,8 @@ class RobustnessAnalyzer:
             )
             return await runner.run_backtest(markets, **dates)
 
-        observed = sorted(trade.timestamp for trade in (await run()).trades)
+        historical = backtest_results if backtest_results.data_source == "historical" else await run()
+        observed = sorted(trade.timestamp for trade in historical.trades)
         if len(observed) < 2 * min_trades:
             return insufficient
         cut = observed[int(len(observed) * train_ratio)]

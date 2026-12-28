@@ -11,6 +11,7 @@ const {
   fetchMarkets,
   fetchMarketsById,
   fetchOrderBook,
+  fetchPriceHistory,
   normalizeMarket,
   normalizeRegionalSources
 } = require("../serverless/market-data");
@@ -521,4 +522,39 @@ test("normalises order books and rejects inconsistent ones", async () => {
     await assert.rejects(fetchOrderBook("12", reply(bad)), MarketDataError);
   }
   await assert.rejects(fetchOrderBook("12", reply({}, 500)), MarketDataError);
+});
+
+test("price history keeps intervals only and never the settlement", async () => {
+  const urls = [];
+  const reply = (payload, status = 200) => async url => { urls.push(url); return { ok: status === 200, status, json: async () => payload }; };
+  const row = (timestamp, price, resolution_seconds = 1800) => ({ timestamp, price, resolution_seconds });
+  const history = await fetchPriceHistory("12", "1w", reply({ data: [row(3600, 0.5), row(1800, 0.4), row(5400, "0.6"), row(7200, 1.2), row(9000, 1, 0)] }));
+  assert.deepEqual(history.points, [[1800, 0.4], [3600, 0.5]]);
+  assert.equal(history.resolutionSeconds, 1800);
+  assert.equal(urls[0].searchParams.get("interval"), "1w");
+  assert.equal(urls[0].searchParams.get("bucket_seconds"), "1800");
+  assert.equal((await fetchPriceHistory("12", "1d", reply({ data: [] }))).status, "unavailable");
+  // The full range arrives hours late: the last day completes it without overlap.
+  const full = await fetchPriceHistory("12", "max", async url => reply({ data: url.searchParams.get("interval") === "max" ? [row(0, 0.2, 10800), row(10800, 0.3, 10800)] : [row(9000, 0.9), row(12600, 0.4)] })(url));
+  assert.deepEqual(full.points, [[0, 0.2], [10800, 0.3], [12600, 0.4]]);
+  for (const bad of [reply({}, 503), reply({}), reply(null)]) await assert.rejects(fetchPriceHistory("12", "1d", bad), MarketDataError);
+});
+
+test("the history endpoint validates its parameters", async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  let status = 200;
+  globalThis.fetch = async () => ({ ok: status === 200, status, json: async () => ({ data: [{ timestamp: 1, price: 0.4, resolution_seconds: 300 }, { timestamp: 301, price: 0.5, resolution_seconds: 300 }] }) });
+  const call = async (url, method = "GET") => {
+    const response = { headers: {}, setHeader(name, value) { this.headers[name] = value; }, end(body) { this.body = JSON.parse(body); } };
+    await require("../api/history")({ url, method }, response);
+    return response;
+  };
+  assert.equal((await call("/api/history?token=1&range=1d")).body.points.length, 2);
+  for (const query of ["", "?token=x", "?token=1&range=2d", "?token=1&range=constructor"]) assert.equal((await call(`/api/history${query}`)).statusCode, 400);
+  assert.equal((await call("/api/history?token=1", "POST")).statusCode, 405);
+  status = 500;
+  const failed = await call("/api/history?token=1");
+  assert.equal(failed.statusCode, 502);
+  assert.equal(failed.headers["Cache-Control"], "no-store");
 });

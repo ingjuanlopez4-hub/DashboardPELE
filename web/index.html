@@ -264,6 +264,18 @@
           <h2 id="analyzer-question"></h2>
           <details><summary>Reglas de resolución</summary><p id="analyzer-rules" class="rules"></p><p id="analyzer-links"></p></details>
         </div>
+        <section class="history" aria-labelledby="history-title">
+          <div class="history-head">
+            <h3 id="history-title">Historial de precio</h3>
+            <fieldset id="history-range" class="segmented" aria-label="Periodo">
+              <label><input type="radio" name="range" value="1d"><span>1 día</span></label>
+              <label><input type="radio" name="range" value="1w"><span>1 semana</span></label>
+              <label><input type="radio" name="range" value="1m" checked><span>1 mes</span></label>
+              <label><input type="radio" name="range" value="max"><span>Todo</span></label>
+            </fieldset>
+          </div>
+          <div id="history" aria-live="off"></div>
+        </section>
         <div class="analyzer-columns">
           <form id="ticket" class="ticket" novalidate>
             <h3>Tu hipótesis</h3>

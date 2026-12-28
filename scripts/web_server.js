@@ -21,7 +21,8 @@ function resolveHandlers() {
   const markets = require(path.join(ROOT, "api", "markets.js"));
   const projectionModule = require(path.join(ROOT, ".test-dist", "api", "projection.js"));
   const book = require(path.join(ROOT, "api", "book.js"));
-  return { markets, book, projection: projectionModule.default };
+  const history = require(path.join(ROOT, "api", "history.js"));
+  return { markets, book, history, projection: projectionModule.default };
 }
 
 function safeStaticPath(pathname) {
@@ -38,6 +39,7 @@ function createWebServer(handlers = resolveHandlers()) {
     try {
       if (pathname === "/api/markets") return await handlers.markets(request, response);
       if (pathname === "/api/book") return await handlers.book(request, response);
+      if (pathname === "/api/history") return await handlers.history(request, response);
       if (pathname === "/api/projection") return await handlers.projection(request, response);
       if (pathname === "/api/health") return require(path.join(ROOT, "api", "health.js"))(request, response);
 

@@ -6,7 +6,7 @@ not trading days. ``None`` means the sample cannot support the figure.
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any, Optional
 
 import numpy as np
@@ -45,12 +45,42 @@ def value_at_risk(returns: Sequence[float], level: float = 0.95) -> Optional[tup
     return max(0.0, -float(values[tail - 1])), max(0.0, -float(np.mean(values[:tail])))
 
 
-def block_resamples(values: np.ndarray, n_samples: int, block: int, rng: np.random.Generator) -> np.ndarray:
-    """Circular block bootstrap, which preserves short-range dependence."""
+def block_resamples(
+    values: np.ndarray, n_samples: int, block: int, rng: np.random.Generator, width: int = 1000,
+) -> Iterator[np.ndarray]:
+    """Circular block bootstrap, which preserves short-range dependence.
+
+    Yields consecutive columns: real histories have too many trades to hold
+    every resample in memory.
+    """
     n = len(values)
     starts = rng.integers(0, n, size=(n_samples, math.ceil(n / block)))
-    indexes = (starts[:, :, None] + np.arange(block)) % n
-    return values[indexes.reshape(n_samples, -1)[:, :n]]
+    for first in range(0, n, width):
+        steps = np.arange(first, min(n, first + width))
+        yield values[(starts[:, steps // block] + steps % block) % n]
+
+
+def _resampled_moments(
+    values: np.ndarray, n_samples: int, block: int, rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Mean and Sharpe of each block resample, from running sums."""
+    n = len(values)
+    starts = rng.integers(0, n, size=(n_samples, math.ceil(n / block)))
+    lengths = np.full(starts.shape[1], block)
+    lengths[-1] = n - block * (len(lengths) - 1)
+    centre = float(np.mean(values))
+    circular = np.concatenate([values, values[:block]]) - centre
+
+    def total(series: np.ndarray) -> np.ndarray:
+        running = np.concatenate([[0.0], np.cumsum(series)])
+        return np.sum(running[starts + lengths] - running[starts], axis=1)
+
+    means = total(circular) / n
+    variance = (total(circular ** 2) - n * means ** 2) / (n - 1)
+    # Below this the variance is rounding error of a constant resample.
+    varies = variance > 1e-12 * float(np.var(values))
+    means = means + centre
+    return means, np.divide(means, np.sqrt(np.where(varies, variance, 1.0)), out=np.zeros_like(means), where=varies)
 
 
 def mean_return_test(
@@ -80,18 +110,13 @@ def mean_return_test(
     rng = np.random.default_rng(seed)
     block = max(1, round(len(values) ** (1 / 3)))
 
-    def sharpes(samples: np.ndarray) -> np.ndarray:
-        deviation = np.std(samples, axis=1, ddof=1)
-        means = np.mean(samples, axis=1)
-        return np.divide(means, deviation, out=np.zeros_like(means), where=deviation > 1e-12)
-
-    null = sharpes(block_resamples(values - np.mean(values), n_samples, block, rng))
-    samples = block_resamples(values, n_samples, block, rng)
+    _, null = _resampled_moments(values - np.mean(values), n_samples, block, rng)
+    means, sharpes = _resampled_moments(values, n_samples, block, rng)
     p_value = (int(np.sum(null >= result["observed_sharpe"])) + 1) / (n_samples + 1)
     result.update(
         status="available", p_value=p_value, adjusted_p_value=min(1.0, p_value * result["n_trials"]),
         sharpe_null=null.tolist(), block_size=block,
-        sharpe_ci95=tuple(float(x) for x in np.percentile(sharpes(samples), [2.5, 97.5])),
-        mean_ci95=tuple(float(x) for x in np.percentile(np.mean(samples, axis=1), [2.5, 97.5])),
+        sharpe_ci95=tuple(float(x) for x in np.percentile(sharpes, [2.5, 97.5])),
+        mean_ci95=tuple(float(x) for x in np.percentile(means, [2.5, 97.5])),
     )
     return result

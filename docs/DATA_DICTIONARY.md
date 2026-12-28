@@ -21,3 +21,15 @@
 ## Portafolio (`localStorage`, clave `pele-paper-v1`)
 
 `cash`, `positions`, `orders`, `trades`, `decisions` y `equity`, siempre en USDC. La clave `pele-currency` solo cambia la presentación.
+
+## Historial (SQLite, tabla `orderbook_snapshots`)
+
+| Campo | Significado |
+|---|---|
+| `source` | `prices_history` (serie pública, sin compra ni venta) o `clob_book` (libro observado). Vacío: filas antiguas con precios erróneos, que no se usan |
+| `snapshot_time` | UTC. Inicio del intervalo en los precios; momento de la observación en los libros |
+| `source_time` | Último cambio del libro según Polymarket |
+| `resolution_seconds` | Ancho del intervalo; vacío en los libros |
+| `bids`, `asks` | Hasta 20 niveles, del mejor al peor |
+
+`settlements` guarda el pago final de cada contrato. Una reproducción usa una sola serie: los libros si hay al menos 30, y si no los precios.

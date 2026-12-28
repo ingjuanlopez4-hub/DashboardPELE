@@ -1,0 +1,168 @@
+"""Price and order book history: download, record, inspect and replay it.
+
+  python scripts/history.py backfill --markets 50 --resolved 50
+  python scripts/history.py record --markets 20 --interval 300
+  python scripts/history.py status
+  python scripts/history.py backtest
+
+It reads public data only and never places orders.
+"""
+
+import argparse
+import asyncio
+import logging
+import os
+import signal
+import sys
+import time
+from decimal import Decimal
+from statistics import fmean, median
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from src.data.database import PolymarketDatabase  # noqa: E402
+from src.data.history import RESOLUTIONS, HistoryCollector, markets_with_history  # noqa: E402
+
+logger = logging.getLogger("history")
+
+
+def positive(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("must not be negative")
+    return number
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--db", default="polymarket_universe.db", help="SQLite path")
+    commands = parser.add_subparsers(dest="command", required=True)
+    backfill = commands.add_parser("backfill", help="Download past prices")
+    backfill.add_argument("--markets", type=positive, default=50, help="Open markets, most traded first")
+    backfill.add_argument("--resolved", type=positive, default=50, help="Resolved markets, most traded first")
+    backfill.add_argument("--resolution", choices=RESOLUTIONS, default="3h", help="30m only covers 30 days")
+    record = commands.add_parser("record", help="Record order books until interrupted")
+    record.add_argument("--markets", type=positive, default=20)
+    record.add_argument("--interval", type=positive, default=300, help="Seconds between observations, at least 30")
+    record.add_argument("--once", action="store_true", help="Record one observation and exit")
+    commands.add_parser("status", help="Show what is stored")
+    replay = commands.add_parser("backtest", help="Replay the stored history, without synthetic prices")
+    replay.add_argument("--no-costs", action="store_true", help="Isolate the signal from fees and spread")
+    return parser
+
+
+async def backfill(db: PolymarketDatabase, args: argparse.Namespace) -> int:
+    collector = HistoryCollector(db)
+    try:
+        markets = await collector.top_markets(args.markets) if args.markets else []
+        if args.resolved:
+            markets += await collector.top_markets(args.resolved, closed=True)
+        totals = await collector.backfill(markets, RESOLUTIONS[args.resolution])
+    finally:
+        await collector.close()
+    print("Markets: {markets} | new points: {points} | settlements: {settlements} | failed: {failed}".format(**totals))
+    return 0 if totals["markets"] else 1
+
+
+async def record(db: PolymarketDatabase, args: argparse.Namespace) -> int:
+    interval = max(30, args.interval)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for name in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(name, stop.set)
+    collector = HistoryCollector(db)
+    markets, chosen_at, stored = [], 0.0, 0
+    try:
+        while not stop.is_set():
+            started = time.monotonic()
+            try:
+                # Follow a market until it closes; look for new ones every hour.
+                if not markets or started - chosen_at > 3600:
+                    known = {market.id: market for market in markets}
+                    known.update({market.id: market for market in await collector.top_markets(args.markets)})
+                    markets, chosen_at = list(known.values()), started
+                stored = await collector.record_books(markets)
+                logger.info("Stored %d books of %d markets", stored, len(markets))
+            except Exception as exc:
+                stored = 0
+                logger.warning("Observation lost, trying again next time: %s", exc)
+            if args.once:
+                return 0 if stored else 1
+            try:
+                await asyncio.wait_for(stop.wait(), max(0.0, interval - (time.monotonic() - started)))
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        await collector.close()
+    return 0
+
+
+async def status(db: PolymarketDatabase) -> int:
+    rows = await db.history_coverage()
+    if not rows:
+        print("No history stored. Run: python scripts/history.py backfill")
+        return 1
+    for source in sorted({row["source"] for row in rows}):
+        group = [row for row in rows if row["source"] == source]
+        print(f"{source}: {len(group)} series, {sum(row['points'] for row in group)} points, "
+              f"{min(row['first'] for row in group)} to {max(row['last'] for row in group)} UTC, "
+              f"{sum(row['payout'] is not None for row in group)} resolved")
+    return 0
+
+
+async def backtest(db: PolymarketDatabase, args: argparse.Namespace) -> int:
+    """Replay each market alone with the same capital.
+
+    With one shared balance the first losing market empties it and the rest
+    are never traded, so the result would depend on their order.
+    """
+    from src.analytics.statistics import mean_return_test
+    from src.whitepaper.strategy_runner import StrategyBacktestRunner
+
+    markets = await markets_with_history(db)
+    if not markets:
+        print("No history stored. Run: python scripts/history.py backfill")
+        return 1
+    params = {"fee_rate": Decimal("0"), "assumed_half_spread_ticks": Decimal("0")} if args.no_costs else {}
+    prices = trades = unquoted = losing = ruined = 0
+    means: list[float] = []
+    for market in markets:
+        runner = StrategyBacktestRunner(db=db, params=params, allow_synthetic=False, persist_trades=False)
+        result = await runner.run_backtest([market])
+        prices += result.historical_points
+        if not result.trades:
+            continue
+        trades += result.total_trades
+        unquoted += result.mid_price_fills
+        losing += result.net_pnl < 0
+        ruined += result.total_return_pct <= -90
+        means.append(fmean(float(pnl / trade.usdc_amount) for pnl, trade in zip(result.trade_pnls, result.trades)))
+
+    print(f"Observed prices: {prices} in {len(markets)} markets, {len(means)} of them traded")
+    print(f"Trades: {trades} ({unquoted} without a recorded bid and ask)")
+    if means:
+        test = mean_return_test(means)
+        p_value = "insufficient data" if test["p_value"] is None else f"{test['p_value']:.4f}"
+        print(f"Return per trade, averaged by market: mean {fmean(means):+.2%}, median {median(means):+.2%}")
+        print(f"Markets with a loss: {losing} of {len(means)}, {ruined} lost over 90% of their capital")
+        print(f"p-value of a positive mean: {p_value}")
+    print("Without fees or spread: not achievable." if args.no_costs else "The fee and, without a recorded book, the spread are assumptions.")
+    return 0
+
+
+async def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO if args.command == "record" else logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    db = await PolymarketDatabase.create(args.db)
+    try:
+        if args.command == "backfill":
+            return await backfill(db, args)
+        if args.command == "record":
+            return await record(db, args)
+        return await (status(db) if args.command == "status" else backtest(db, args))
+    finally:
+        await db.close()
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

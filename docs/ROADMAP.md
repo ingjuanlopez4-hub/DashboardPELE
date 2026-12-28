@@ -4,7 +4,7 @@
 |---|---|---|
 | 0 Auditoría | Hecha | — |
 | 1 Motor financiero | Hecha | — |
-| 2 Datos | Parcial | Base de datos, historial y clasificación de origen en todas las tablas |
+| 2 Datos | Parcial | Base de datos compartida y clasificación de origen en todas las tablas |
 | 3 Motor cuantitativo | Parcial | Modelos de referencia; hoy solo Monte Carlo sin ventaja |
 | 4 Validación | Parcial | Métodos listos; faltan datos históricos reales |
 | 5 Paper trading | Hecha en el navegador | Cuentas y sincronización |

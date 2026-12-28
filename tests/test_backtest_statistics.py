@@ -2,6 +2,7 @@
 
 import asyncio
 import random
+from functools import partial
 from decimal import Decimal
 
 import numpy as np
@@ -75,12 +76,16 @@ def test_value_at_risk_known_answer() -> None:
 
 def test_fills_pay_the_ask_and_receive_the_bid() -> None:
     row = {"best_bid": "0.40", "best_ask": "0.44"}
-    fill = StrategyBacktestRunner._fill_price
+    fill = partial(StrategyBacktestRunner(db=None)._fill_price, tick=D("0.01"))
     assert fill(row, D("0.42"), "BUY_YES", True) == (D("0.44"), True)
     assert fill(row, D("0.42"), "BUY_YES", False) == (D("0.40"), True)
     assert fill(row, D("0.42"), "BUY_NO", True) == (D("0.60"), True)
     assert fill(row, D("0.42"), "BUY_NO", False) == (D("0.56"), True)
-    assert fill(None, D("0.42"), "BUY_NO", True) == (D("0.58"), False)
+    # Without quotes each side is one tick worse than the mid.
+    assert fill(None, D("0.42"), "BUY_YES", True) == (D("0.43"), False)
+    assert fill(None, D("0.42"), "BUY_YES", False) == (D("0.41"), False)
+    assert fill(None, D("0.42"), "BUY_NO", True) == (D("0.59"), False)
+    assert fill(None, D("0.42"), "BUY_NO", False) == (D("0.57"), False)
 
 
 def test_round_trip_loses_the_spread_and_both_fees() -> None:

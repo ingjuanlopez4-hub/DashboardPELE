@@ -401,7 +401,7 @@ li {{ margin: 4px 0; }}
 
 <h3>9.4 Limitations &amp; Next Steps</h3>
 <ul>
-    <li><strong>Slippage:</strong> Fills use the stored best bid and ask, or the mid price when they are missing ({MID_FILLS} trades). Depth beyond the best level and latency are not modelled.</li>
+    <li><strong>Slippage:</strong> Fills use the stored best bid and ask, or the mid price plus an assumed half spread when they are missing ({MID_FILLS} trades). Depth beyond the best level and latency are not modelled.</li>
     <li><strong>Sentiment:</strong> Point-in-time news is not stored, so sentiment cannot be backtested.</li>
     <li><strong>Regime Change:</strong> Market microstructure may shift; periodic recalibration of weights is essential.</li>
     <li><strong>Next Steps:</strong> Collect order book history, repeat the holdout and compare against simple benchmarks before any use.</li>

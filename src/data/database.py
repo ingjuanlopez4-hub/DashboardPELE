@@ -123,8 +123,8 @@ class MarketInfo:
             condition_id=str(data.get("condition_id") or data.get("conditionId", "")),
             question=str(data.get("question", "")),
             slug=str(data.get("slug", "")),
-            category=str(data.get("category", "")),
-            tags=data.get("tags", []),
+            category=str(data.get("category") or ""),
+            tags=data.get("tags") or [],
             volume_num=Decimal(str(raw_volume)),
             liquidity_num=Decimal(str(raw_liquidity)),
             tick_size=Decimal(str(raw_tick_size)),
@@ -155,6 +155,11 @@ class OrderBookSnapshot:
     depth_2pct: Decimal = Decimal("0")
     bid_depth_5: Decimal = Decimal("0")
     ask_depth_5: Decimal = Decimal("0")
+    # Best levels first as [[price, size], ...] JSON; empty when not kept.
+    bids: str = ""
+    asks: str = ""
+    # When the exchange last changed the book; snapshot_time is when we saw it.
+    source_time: str = ""
 
 
 @dataclass
@@ -331,6 +336,38 @@ CREATE TABLE IF NOT EXISTS strategy_config (
 )
 """
 
+# Final payout of each outcome, kept apart from prices: nobody could trade at it.
+CREATE_SETTLEMENTS_TABLE = """
+CREATE TABLE IF NOT EXISTS settlements (
+    token_id TEXT PRIMARY KEY,
+    market_id TEXT NOT NULL,
+    payout TEXT NOT NULL,
+    settled_at TEXT NOT NULL,
+    FOREIGN KEY (market_id) REFERENCES markets(id)
+)
+"""
+
+# Rows without a source predate this column. They held the worst levels of the
+# book as if they were the best, so the history reader ignores them.
+ORDERBOOK_HISTORY_COLUMNS = {
+    "source": "TEXT", "resolution_seconds": "INTEGER", "bids": "TEXT", "asks": "TEXT",
+    "source_time": "TEXT",
+}
+BOOK_SOURCE = "clob_book"
+PRICE_SOURCE = "prices_history"
+MIN_BOOK_POINTS = 30
+
+CREATE_HISTORY_INDEXES = [
+    f"""
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_price_history
+    ON orderbook_snapshots (token_id, resolution_seconds, snapshot_time) WHERE source = '{PRICE_SOURCE}'
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_snapshots_token_source
+    ON orderbook_snapshots (token_id, source, snapshot_time)
+    """,
+]
+
 ALL_CREATE_TABLES = [
     CREATE_MARKETS_TABLE,
     CREATE_TOKENS_TABLE,
@@ -341,6 +378,7 @@ ALL_CREATE_TABLES = [
     CREATE_BALANCE_TABLE,
     CREATE_CIRCUIT_BREAKER_TABLE,
     CREATE_STRATEGY_CONFIG_TABLE,
+    CREATE_SETTLEMENTS_TABLE,
 ]
 
 
@@ -394,6 +432,13 @@ class PolymarketDatabase:
 
     async def _create_tables(self) -> None:
         for ddl in ALL_CREATE_TABLES:
+            await self._conn.execute(ddl)
+        cursor = await self._conn.execute("PRAGMA table_info(orderbook_snapshots)")
+        existing = {row["name"] for row in await cursor.fetchall()}
+        for name, kind in ORDERBOOK_HISTORY_COLUMNS.items():
+            if name not in existing:
+                await self._conn.execute(f"ALTER TABLE orderbook_snapshots ADD COLUMN {name} {kind}")
+        for ddl in CREATE_HISTORY_INDEXES:
             await self._conn.execute(ddl)
         await self._conn.commit()
 
@@ -518,18 +563,77 @@ class PolymarketDatabase:
             """
             INSERT INTO orderbook_snapshots
                 (market_id, token_id, best_bid, best_ask, mid_price, spread_pct,
-                 depth_2pct, bid_depth_5, ask_depth_5)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 depth_2pct, bid_depth_5, ask_depth_5, source, bids, asks, source_time)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 snap.market_id, snap.token_id,
                 str(snap.best_bid), str(snap.best_ask),
                 str(snap.mid_price), str(snap.spread_pct),
                 str(snap.depth_2pct), str(snap.bid_depth_5),
-                str(snap.ask_depth_5),
+                str(snap.ask_depth_5), BOOK_SOURCE, snap.bids or None, snap.asks or None,
+                snap.source_time or None,
             ),
         )
         await self._conn.commit()
+
+    async def insert_price_history(
+        self, market_id: str, token_id: str, points: list[tuple[str, Decimal, int]]
+    ) -> int:
+        """Store (time, price, resolution) points; repeated ones are ignored."""
+        cursor = await self._conn.executemany(
+            """
+            INSERT OR IGNORE INTO orderbook_snapshots
+                (market_id, token_id, mid_price, snapshot_time, resolution_seconds, source)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            [(market_id, token_id, str(price), at, resolution, PRICE_SOURCE) for at, price, resolution in points],
+        )
+        await self._conn.commit()
+        return cursor.rowcount
+
+    async def upsert_settlement(self, market_id: str, token_id: str, payout: Decimal, settled_at: str) -> None:
+        await self._execute_with_commit(
+            """
+            INSERT INTO settlements (token_id, market_id, payout, settled_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT(token_id) DO UPDATE SET payout = excluded.payout, settled_at = excluded.settled_at
+            """,
+            (token_id, market_id, str(payout), settled_at),
+        )
+
+    async def history_coverage(self) -> list[dict[str, Any]]:
+        """Points, span and settlement for every token and source."""
+        cursor = await self._conn.execute(
+            """
+            SELECT m.question, m.closed, h.market_id, h.token_id, h.source, h.resolution_seconds,
+                   COUNT(*) AS points, MIN(h.snapshot_time) AS first, MAX(h.snapshot_time) AS last, s.payout
+            FROM orderbook_snapshots h
+            JOIN markets m ON m.id = h.market_id
+            LEFT JOIN settlements s ON s.token_id = h.token_id
+            WHERE h.source IS NOT NULL AND CAST(h.mid_price AS REAL) > 0
+            GROUP BY h.token_id, h.source, h.resolution_seconds
+            ORDER BY points DESC
+            """
+        )
+        return [dict(row) for row in await cursor.fetchall()]
+
+    async def _history_series(self, token_id: str) -> tuple[str, Optional[int]]:
+        """The one series to replay: steps of different widths are not comparable.
+
+        Recorded books carry real bid and ask, so they win once there are enough.
+        """
+        cursor = await self._conn.execute(
+            """
+            SELECT source, resolution_seconds FROM orderbook_snapshots
+            WHERE token_id = ? AND source IS NOT NULL AND CAST(mid_price AS REAL) > 0
+            GROUP BY source, resolution_seconds
+            ORDER BY (source = ? AND COUNT(*) >= ?) DESC, (source = ?) DESC, COUNT(*) DESC
+            LIMIT 1
+            """,
+            (token_id, BOOK_SOURCE, MIN_BOOK_POINTS, PRICE_SOURCE),
+        )
+        row = await cursor.fetchone()
+        return (row["source"], row["resolution_seconds"]) if row else (BOOK_SOURCE, None)
 
     async def get_orderbook_history(
         self, market_id: str, limit: int = 100
@@ -553,9 +657,12 @@ class PolymarketDatabase:
         start_date: str = "",
         end_date: str = "",
     ) -> list[dict[str, Any]]:
-        """Return the latest valid token prices in chronological order."""
-        conditions = ["token_id = ?", "CAST(mid_price AS REAL) > 0"]
-        params: list[Any] = [token_id]
+        """Return the latest valid prices of one series in chronological order."""
+        source, resolution = await self._history_series(token_id)
+        conditions = [
+            "token_id = ?", "CAST(mid_price AS REAL) > 0", "source = ?", "resolution_seconds IS ?",
+        ]
+        params: list[Any] = [token_id, source, resolution]
         if start_date:
             conditions.append("snapshot_time >= ?")
             params.append(start_date)

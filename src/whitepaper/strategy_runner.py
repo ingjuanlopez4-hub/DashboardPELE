@@ -14,12 +14,11 @@ All monetary and probability values use Decimal.
 
 import asyncio
 import logging
-import math
 import random
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_EVEN
-from typing import Any, Optional
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_EVEN
+from typing import Any, Optional, Sequence
 
 import numpy as np
 
@@ -43,6 +42,10 @@ DEFAULT_PARAMS: dict[str, Any] = {
     # Taker fee = shares * rate * price * (1 - price). Historical fee schedules
     # are not stored, so this is an ASSUMPTION applied to entry and exit.
     "fee_rate": Decimal("0.05"),
+    # Cost of crossing when a price has no recorded bid and ask, also ASSUMED.
+    # In 435 live books (2026-12-28) the median spread was one tick, and two
+    # ticks covered 90% of those quoted in cents.
+    "assumed_half_spread_ticks": Decimal("1"),
     "initial_balance": Decimal("10000"),
 }
 
@@ -414,16 +417,17 @@ class StrategyBacktestRunner:
         balance_step = balance
         equity_curve = [balance_step]
         timestamps = [price_points[0][1]]
-        rolling_history: list[Decimal] = [mid]
+        # At step i the signal sees only prices before i.
+        past = np.array([float(mid), *(float(point[0]) for point in price_points)])
 
-        for (price, timestamp, row), (next_price, _, next_row) in zip(
-            price_points[:-1], price_points[1:]
+        for step, ((price, timestamp, row), (next_price, _, next_row)) in enumerate(
+            zip(price_points[:-1], price_points[1:])
         ):
             signal = self._generate_signal(
                 price,
                 mid,
                 tm,
-                price_history=list(rolling_history),
+                price_history=past[:step + 1],
                 snapshot=self._snapshot_from_history_row(row) if row else None,
                 include_sentiment=result.data_source != "historical",
             )
@@ -432,12 +436,12 @@ class StrategyBacktestRunner:
                 threshold = self._params["min_edge"]
                 ev = signal.get("ev", Decimal("0"))
                 if abs(ev) >= threshold:
-                    entry, entry_quoted = self._fill_price(row, price, signal["side"], opening=True)
+                    entry, entry_quoted = self._fill_price(row, price, signal["side"], opening=True, tick=tick)
                     trade = self._execute_trade(tm, signal, balance_step, entry, tick)
                     if trade is not None:
                         trade.timestamp = timestamp
                         result.trades.append(trade)
-                        exit_price, exit_quoted = self._fill_price(next_row, next_price, trade.side, opening=False)
+                        exit_price, exit_quoted = self._fill_price(next_row, next_price, trade.side, opening=False, tick=tick)
                         pnl = self._trade_pnl(trade, exit_price)
                         result.mid_price_fills += not (entry_quoted and exit_quoted)
                         if result.data_source == "historical":
@@ -454,7 +458,6 @@ class StrategyBacktestRunner:
 
                         equity_curve.append(balance_step)
                         timestamps.append(trade.timestamp)
-            rolling_history.append(price)
 
         result.total_trades = len(result.trades)
         result.final_balance = balance_step
@@ -495,14 +498,14 @@ class StrategyBacktestRunner:
             ask_depth_5=decimal_value("ask_depth_5"),
         )
 
-    @staticmethod
     def _fill_price(
-        row: dict[str, Any] | None, mid: Decimal, side: str, opening: bool
+        self, row: dict[str, Any] | None, mid: Decimal, side: str, opening: bool, tick: Decimal
     ) -> tuple[Decimal, bool]:
         """Price of the purchased outcome and whether it was a real quote.
 
         Rows quote the YES token: buying pays the ask and selling receives the
-        bid; NO mirrors them. Without a quote the mid is used and reported.
+        bid; NO mirrors them. Without a quote the mid worsened by
+        the assumed half spread is used, and reported.
         """
         def quote(key: str) -> Decimal | None:
             value = Decimal(str((row or {}).get(key) or "0"))
@@ -511,7 +514,10 @@ class StrategyBacktestRunner:
         is_no = side == "BUY_NO"
         price = quote("best_bid" if opening == is_no else "best_ask")
         quoted = price is not None
-        price = mid if price is None else price
+        if price is None:
+            half_spread = self._params["assumed_half_spread_ticks"] * tick
+            price = mid + (half_spread if opening != is_no else -half_spread)
+            price = min(max(price, Decimal("0.001")), Decimal("0.999"))
         return (Decimal("1") - price if is_no else price), quoted
 
     def _fee(self, shares: Decimal, price: Decimal) -> Decimal:
@@ -576,7 +582,7 @@ class StrategyBacktestRunner:
         current_price: Decimal,
         mid_price: Decimal,
         tm: TrackedMarket,
-        price_history: Optional[list[Decimal]] = None,
+        price_history: Optional[Sequence[Decimal] | np.ndarray] = None,
         snapshot: Optional[OrderBookSnapshot] = None,
         include_sentiment: bool = True,
     ) -> Optional[dict[str, Any]]:
@@ -723,7 +729,7 @@ class StrategyBacktestRunner:
         current_price: Decimal,
         initial_mid_price: Decimal,
         tm: TrackedMarket,
-        price_history: Optional[list[Decimal]] = None,
+        price_history: Optional[Sequence[Decimal] | np.ndarray] = None,
     ) -> dict[str, Any]:
         """Estimate EV by comparing current price to initial fair value.
 
@@ -732,23 +738,21 @@ class StrategyBacktestRunner:
         Monte Carlo simulations estimate the probability of reversion.
         """
         n_simulations = 10000
-        if price_history and len(price_history) >= 10:
-            prices = np.asarray([float(p) for p in price_history if p > 0])
+        history = np.asarray([] if price_history is None else price_history, dtype=float)
+        if len(history) >= 10:
+            prices = history[history > 0]
             returns = np.diff(np.log(prices))
             sigma = float(np.std(returns)) if len(returns) >= 5 else 0.05
             sigma = min(max(sigma, 0.001), 0.50)
         else:
             sigma = 0.05
-        n_steps = 10
-        dt = 1.0 / n_steps
 
         mid = float(current_price)
         fair = float(initial_mid_price)
 
         rng = np.random.default_rng(self._rng.randrange(2**32))
-        shocks = rng.standard_normal((n_simulations, n_steps))
-        log_returns = (-0.5 * sigma * sigma * dt) + sigma * math.sqrt(dt) * shocks
-        final_prices = mid * np.exp(np.sum(log_returns, axis=1))
+        # Only the end of the path matters and its logarithm is normal.
+        final_prices = mid * np.exp(-0.5 * sigma * sigma + sigma * rng.standard_normal(n_simulations))
         final_prices = np.clip(final_prices, 0.001, 0.999)
 
         prob_up = float(np.mean(final_prices > mid))
@@ -764,7 +768,7 @@ class StrategyBacktestRunner:
             "signal": "up" if mc_ev_dec > 0 else "down",
             "n_simulations": n_simulations,
             "expected_price": round(expected_price, 4),
-            "history_points": len(price_history or []),
+            "history_points": len(history),
             "sigma": round(sigma, 6),
         }
 
@@ -784,7 +788,10 @@ class StrategyBacktestRunner:
         kelly_fraction = self._params["kelly_fraction"]
         max_pos_pct = self._params["max_position_size_pct"]
 
-        executed_price = price.quantize(tick, rounding=ROUND_HALF_EVEN)
+        # Orders rest on the tick; rounding up never favours the buyer.
+        # Without an assumed spread the caller wants the mid itself.
+        step = tick if self._params["assumed_half_spread_ticks"] > 0 else Decimal("0.000001")
+        executed_price = price.quantize(step, rounding=ROUND_CEILING)
         if not 0 < executed_price < 1:
             return None
         # Cost of a contract paying 1, so full Kelly is (p - cost) / (1 - cost).
