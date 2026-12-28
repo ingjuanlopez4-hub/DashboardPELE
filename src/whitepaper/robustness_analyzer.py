@@ -66,11 +66,11 @@ class RobustnessAnalyzer:
         db: Any | None = None,
         n_trials: int = 1,
     ) -> RobustnessResults:
-        """Run every check over the net return of each trade.
+        """Run every check over the net portfolio returns.
 
         ``n_trials`` counts the parameter sets evaluated on the same data.
         """
-        returns = backtest_results.daily_returns
+        returns = backtest_results.period_returns
         test = await asyncio.to_thread(mean_return_test, returns, 10_000, n_trials, self._seed)
         results = RobustnessResults(**{
             key: test[key] for key in (
@@ -133,19 +133,17 @@ class RobustnessAnalyzer:
         if backtest_results.data_source not in ("historical", "mixed"):
             return insufficient
 
-        async def run(**dates: str) -> BacktestResults:
-            runner = StrategyBacktestRunner(
-                db=db, params=backtest_results.params_used, allow_synthetic=False, persist_trades=False,
-            )
-            return await runner.run_backtest(markets, **dates)
-
-        historical = backtest_results if backtest_results.data_source == "historical" else await run()
-        observed = sorted(trade.timestamp for trade in historical.trades)
+        runner = StrategyBacktestRunner(
+            db=db, params=backtest_results.params_used, allow_synthetic=False, persist_trades=False,
+        )
+        replays = [await runner.replay_market(tm) for tm in markets]
+        observed = sorted(trade.timestamp for trade in runner.simulate(replays).trades)
         if len(observed) < 2 * min_trades:
             return insufficient
         cut = observed[int(len(observed) * train_ratio)]
-        train = await run(end_date=cut)
-        test = await run(start_date=cut)
+        # Each half starts with the full balance; no trade crosses the date.
+        train = runner.simulate(replays, end_date=cut)
+        test = runner.simulate(replays, start_date=cut)
         if min(train.total_trades, test.total_trades) < min_trades:
             return {**insufficient, "holdout_cut": cut}
         return {

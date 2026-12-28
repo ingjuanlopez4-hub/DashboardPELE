@@ -601,6 +601,12 @@ class PolymarketDatabase:
             (token_id, market_id, str(payout), settled_at),
         )
 
+    async def get_settlement(self, token_id: str) -> Optional[tuple[Decimal, str]]:
+        """(payout, time) of a resolved outcome."""
+        cursor = await self._conn.execute("SELECT payout, settled_at FROM settlements WHERE token_id = ?", (token_id,))
+        row = await cursor.fetchone()
+        return (Decimal(row["payout"]), str(row["settled_at"])) if row else None
+
     async def history_coverage(self) -> list[dict[str, Any]]:
         """Points, span and settlement for every token and source."""
         cursor = await self._conn.execute(

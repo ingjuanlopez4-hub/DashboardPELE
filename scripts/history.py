@@ -111,11 +111,7 @@ async def status(db: PolymarketDatabase) -> int:
 
 
 async def backtest(db: PolymarketDatabase, args: argparse.Namespace) -> int:
-    """Replay each market alone with the same capital.
-
-    With one shared balance the first losing market empties it and the rest
-    are never traded, so the result would depend on their order.
-    """
+    """Replay every market at once with shared capital, and each one alone."""
     from src.analytics.statistics import mean_return_test
     from src.whitepaper.strategy_runner import StrategyBacktestRunner
 
@@ -124,29 +120,38 @@ async def backtest(db: PolymarketDatabase, args: argparse.Namespace) -> int:
         print("No history stored. Run: python scripts/history.py backfill")
         return 1
     params = {"fee_rate": Decimal("0"), "assumed_half_spread_ticks": Decimal("0")} if args.no_costs else {}
-    prices = trades = unquoted = losing = ruined = 0
-    means: list[float] = []
-    for market in markets:
-        runner = StrategyBacktestRunner(db=db, params=params, allow_synthetic=False, persist_trades=False)
-        result = await runner.run_backtest([market])
-        prices += result.historical_points
-        if not result.trades:
-            continue
-        trades += result.total_trades
-        unquoted += result.mid_price_fills
-        losing += result.net_pnl < 0
-        ruined += result.total_return_pct <= -90
-        means.append(fmean(float(pnl / trade.usdc_amount) for pnl, trade in zip(result.trade_pnls, result.trades)))
+    runner = StrategyBacktestRunner(db=db, params=params, allow_synthetic=False, persist_trades=False)
+    replays = [await runner.replay_market(market) for market in markets]
 
-    print(f"Observed prices: {prices} in {len(markets)} markets, {len(means)} of them traded")
-    print(f"Trades: {trades} ({unquoted} without a recorded bid and ask)")
-    if means:
-        test = mean_return_test(means)
-        p_value = "insufficient data" if test["p_value"] is None else f"{test['p_value']:.4f}"
+    def p_value(returns: list[float]) -> str:
+        value = mean_return_test(returns)["p_value"]
+        return "insufficient data" if value is None else f"{value:.4f}"
+
+    print(f"Observed prices: {sum(replay.historical_points for replay in replays)} in {len(markets)} markets")
+    # Compounding without costs or depth buys millions of contracts nobody sold.
+    if not args.no_costs:
+        total = runner.simulate(replays)
+        print("\nPortfolio, one balance for all markets")
+        if total.trades:
+            print(f"Period: {total.timestamps[0]} to {total.timestamps[-1]} UTC")
+            print(f"Result: {total.net_pnl:+,.2f} USD on {total.initial_balance:,.0f} ({total.total_return_pct:+}%), max drawdown {total.max_drawdown_pct}%")
+            print(f"Trades: {total.total_trades} in {total.markets_traded} markets, {total.win_rate:.1%} won, {total.settled_trades} held to the payout, "
+                  f"{total.mid_price_fills} without a recorded bid and ask")
+            print(f"Capital: up to {total.max_open_positions} positions and {total.peak_exposure_pct}% at once; "
+                  f"{total.reduced_trades} orders reduced, {total.skipped_trades} of them dropped")
+            print(f"p-value of a positive mean: {p_value(total.period_returns)}")
+        else:
+            print("No trades")
+
+    alone = [result for replay in replays if (result := runner.simulate([replay])).trades]
+    if alone:
+        means = [fmean(float(pnl / trade.usdc_amount) for pnl, trade in zip(result.trade_pnls, result.trades)) for result in alone]
+        print("\nEach market alone, with the full balance")
         print(f"Return per trade, averaged by market: mean {fmean(means):+.2%}, median {median(means):+.2%}")
-        print(f"Markets with a loss: {losing} of {len(means)}, {ruined} lost over 90% of their capital")
-        print(f"p-value of a positive mean: {p_value}")
-    print("Without fees or spread: not achievable." if args.no_costs else "The fee and, without a recorded book, the spread are assumptions.")
+        print(f"Markets with a loss: {sum(result.net_pnl < 0 for result in alone)} of {len(alone)}, "
+              f"{sum(result.total_return_pct <= -90 for result in alone)} lost over 90% of their capital")
+        print(f"p-value of a positive mean: {p_value(means)}")
+    print("\nWithout fees or spread: not achievable." if args.no_costs else "\nThe fee and, without a recorded book, the spread are assumptions.")
     return 0
 
 

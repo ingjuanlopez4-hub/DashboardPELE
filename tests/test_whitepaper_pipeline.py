@@ -133,7 +133,7 @@ def mock_whitepaper_deps(sample_tracked_market):
         winning_trades=30,
         losing_trades=20,
         equity_curve=[Decimal("10000"), Decimal("10100"), Decimal("10200")],
-        daily_returns=[0.01, -0.005, 0.02],
+        period_returns=[0.01, -0.005, 0.02],
         trades=[],
     )
 
@@ -571,6 +571,7 @@ class TestStrategyBacktestRunner:
     async def test_backtest_returns_structure(self, sample_tracked_market: TrackedMarket) -> None:
         db = await PolymarketDatabase.create(":memory:")
         try:
+            await db.upsert_market(sample_tracked_market.market)
             runner = StrategyBacktestRunner(db)
             result = await runner.run_backtest([sample_tracked_market])
             assert isinstance(result, BacktestResults)
@@ -725,7 +726,7 @@ class TestWhitepaperGenerator:
                 winning_trades=30,
                 losing_trades=20,
                 equity_curve=[Decimal("10000"), Decimal("10100"), Decimal("10200")],
-                daily_returns=[0.01, -0.005, 0.02],
+                period_returns=[0.01, -0.005, 0.02],
             )
             path = await generator.generate(
                 markets=[sample_tracked_market],

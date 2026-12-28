@@ -149,7 +149,7 @@ def render(tmp_path, results: BacktestResults) -> str:
 def test_whitepaper_does_not_claim_viability_from_synthetic_data(tmp_path) -> None:
     results = BacktestResults(
         data_source="synthetic", synthetic_trades=200, total_trades=200,
-        net_pnl=D("500"), daily_returns=noise(0.05), trade_pnls=[D("3")] * 199 + [D("-7.5")],
+        net_pnl=D("500"), period_returns=noise(0.05), trade_pnls=[D("3")] * 199 + [D("-7.5")],
     )
     text = render(tmp_path, results)
     assert "SYNTHETIC" in text and "Not supported by this evidence" in text

@@ -218,4 +218,6 @@ async def test_command_line(tmp_path, capsys, monkeypatch):
     assert "2 series, 60 points" in capsys.readouterr().out
     assert await cli.main(["--db", path, "backtest"]) == 0
     output = capsys.readouterr().out
-    assert "Observed prices: 60 in 2 markets" in output
+    assert "Observed prices: 60 in 2 markets" in output and "Portfolio" in output
+    assert await cli.main(["--db", path, "backtest", "--no-costs"]) == 0
+    assert "Portfolio" not in capsys.readouterr().out

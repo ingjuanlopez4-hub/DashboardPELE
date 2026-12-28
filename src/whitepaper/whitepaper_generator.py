@@ -253,13 +253,16 @@ li {{ margin: 4px 0; }}
 <tr><th>Metric</th><th>Value</th></tr>
 <tr><td>Net PnL</td><td>${NET_PNL}</td></tr>
 <tr><td>Total Return</td><td>{TOTAL_RETURN}%</td></tr>
-<tr><td>Sharpe Ratio (per trade, not annualized)</td><td>{SHARPE_RATIO}</td></tr>
-<tr><td>Sortino Ratio (per trade)</td><td>{SORTINO_RATIO}</td></tr>
+<tr><td>Sharpe Ratio (per closing time, not annualized)</td><td>{SHARPE_RATIO}</td></tr>
+<tr><td>Sortino Ratio (per closing time)</td><td>{SORTINO_RATIO}</td></tr>
 <tr><td>Total Return / Max Drawdown</td><td>{CALMAR_RATIO}</td></tr>
 <tr><td>Max Drawdown</td><td>{MAX_DRAWDOWN}%</td></tr>
 <tr><td>Win Rate</td><td>{WIN_RATE}%</td></tr>
 <tr><td>Profit Factor</td><td>{PROFIT_FACTOR}</td></tr>
 <tr><td>Total Trades</td><td>{TOTAL_TRADES}</td></tr>
+<tr><td>Markets Traded</td><td>{MARKETS_TRADED}</td></tr>
+<tr><td>Peak Simultaneous Exposure</td><td>{PEAK_EXPOSURE}%</td></tr>
+<tr><td>Orders Reduced by Shared Capital</td><td>{REDUCED_TRADES}</td></tr>
 </table>
 
 <h3>4.2 Equity Curve</h3>
@@ -280,17 +283,17 @@ li {{ margin: 4px 0; }}
 <h2>5. Robustness Analysis</h2>
 
 <h3>5.1 Mean Return Test</h3>
-<p>Net returns per trade are centered to impose the null hypothesis of no positive mean return, then resampled in blocks 10,000 times. The adjusted p-value corrects for the {N_TRIALS} parameter set(s) evaluated on the same data. At least 30 trades are required.</p>
+<p>Portfolio returns, one each time positions close, are centered to impose the null hypothesis of no positive mean return, then resampled in blocks 10,000 times. The adjusted p-value corrects for the {N_TRIALS} parameter set(s) evaluated on the same data. At least 30 returns are required.</p>
 <table>
 <tr><th>Metric</th><th>Value</th></tr>
 <tr><td>Trades</td><td>{OBSERVATIONS}</td></tr>
-<tr><td>Observed Sharpe (per trade)</td><td>{OBSERVED_SHARPE}</td></tr>
+<tr><td>Observed Sharpe (per closing time)</td><td>{OBSERVED_SHARPE}</td></tr>
 <tr><td>95% interval for the Sharpe</td><td>{SHARPE_CI}</td></tr>
 <tr><td>95% interval for the mean return</td><td>{MEAN_CI}</td></tr>
 <tr><td>p-value</td><td>{P_VALUE}</td></tr>
 <tr><td>Adjusted p-value</td><td>{ADJUSTED_P_VALUE}</td></tr>
-<tr><td>Value at Risk per trade (95%)</td><td>{VAR_95}</td></tr>
-<tr><td>Expected Shortfall per trade (95%)</td><td>{ES_95}</td></tr>
+<tr><td>Value at Risk per closing time (95%)</td><td>{VAR_95}</td></tr>
+<tr><td>Expected Shortfall per closing time (95%)</td><td>{ES_95}</td></tr>
 </table>
 <div class="chart" id="chart-permutation"></div>
 {PERMUTATION_SCRIPT}
@@ -537,6 +540,9 @@ class WhitepaperGenerator:
         ctx["WIN_RATE"] = f"{bt.win_rate * 100:.1f}"
         ctx["PROFIT_FACTOR"] = f"{bt.profit_factor:.2f}" if math.isfinite(bt.profit_factor) else "N/A (no losing trades)"
         ctx["TOTAL_TRADES"] = str(bt.total_trades)
+        ctx["MARKETS_TRADED"] = str(bt.markets_traded)
+        ctx["PEAK_EXPOSURE"] = f"{float(bt.peak_exposure_pct):.1f}"
+        ctx["REDUCED_TRADES"] = str(bt.reduced_trades)
         ctx["TOTAL_RETURN"] = f"{float(bt.total_return_pct):.1f}"
 
         ctx["TOTAL_MARKETS"] = str(len(data.markets))
@@ -769,7 +775,7 @@ class WhitepaperGenerator:
                 }],
                 "layout": {
                     "title": "Equity Curve",
-                    "xaxis": {"title": "Trade Step"},
+                    "xaxis": {"title": "Closing Time"},
                     "yaxis": {"title": "Balance (USDC)"},
                     "template": "plotly_white",
                 },
@@ -801,7 +807,7 @@ class WhitepaperGenerator:
                 }],
                 "layout": {
                     "title": "Drawdown",
-                    "xaxis": {"title": "Trade Step"},
+                    "xaxis": {"title": "Closing Time"},
                     "yaxis": {"title": "Drawdown %", "range": [max(dd) * 1.1 if dd else -10, 0]},
                     "template": "plotly_white",
                 },
@@ -809,14 +815,14 @@ class WhitepaperGenerator:
         )
 
     def _build_return_distribution_chart(self, bt: BacktestResults) -> str:
-        if not bt.daily_returns:
+        if not bt.period_returns:
             return ""
         return self._chart_div(
             "chart-returns",
             {
                 "data": [{
                     "type": "histogram",
-                    "x": bt.daily_returns,
+                    "x": bt.period_returns,
                     "nbinsx": 30,
                     "marker": {"color": "#0f3460"},
                 }],
@@ -900,7 +906,7 @@ class WhitepaperGenerator:
                 ],
                 "layout": {
                     "title": "Monte Carlo Equity with 95% Confidence Bands",
-                    "xaxis": {"title": "Trade Step"},
+                    "xaxis": {"title": "Closing Time"},
                     "yaxis": {"title": "Balance (USDC)"},
                     "template": "plotly_white",
                     "showlegend": True,
@@ -1298,6 +1304,7 @@ The strategy targets selected liquid markets using a multi-factor signal:
 <tr><td>Price Range</td><td>0.30 &ndash; 0.70</td></tr>
 <tr><td>Position Sizing</td><td>Fractional Kelly (0.25)</td></tr>
 <tr><td>Max Position Size</td><td>3% of capital</td></tr>
+<tr><td>Max Total Exposure</td><td>50% of capital, shared by all markets</td></tr>
 <tr><td>Min Days to Resolution</td><td>14 days</td></tr>
 </table>
 

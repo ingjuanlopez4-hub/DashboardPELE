@@ -19,6 +19,8 @@
 
 - El bot leía los libros al revés: tomaba los peores niveles por los mejores (0,01/0,995 en lugar de 0,944/0,945). Las filas guardadas antes se conservan, pero ya no se usan.
 - La prueba estadística habría necesitado varios GB con miles de operaciones.
+- El backtest recorría los mercados uno tras otro: el primero podía agotar el saldo y el resultado dependía del orden. Ahora es una sola cartera en el tiempo.
+- La última posición de un mercado resuelto se ignoraba; ahora se cobra a su pago final.
 
 ### Añadido
 - Historial de precios y libros: `scripts/history.py` y gráfico en el Analizador (`/api/history`).
