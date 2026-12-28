@@ -165,3 +165,29 @@ async def test_the_share_of_the_balance_becomes_contracts(tmp_path, monkeypatch)
     assert (await log.get())["error"] == "no_size"
     assert len(built) == 1
     await executor._circuit_breaker.stop()
+
+
+async def test_exposure_belongs_to_its_market_and_failed_orders_leave_none(tmp_path, monkeypatch) -> None:
+    executor = EjecutorOrdenes(asyncio.Queue(), dry_run=True, db_path=str(tmp_path / "bot.db"))
+    breaker = executor._circuit_breaker
+    try:
+        signal = {
+            "asset_id": "1", "side": "BUY_YES", "price": D("0.50"), "best_bid": D("0.49"), "best_ask": D("0.50"),
+            "probability": D("0.70"), "current_price": D("0.50"), "ev": D("0.1875"), "balance_fraction": D("0.08"), "tick_size": D("0.01"),
+        }
+        await executor._place_order_from_signal(signal, bypass_filters=True)
+        # 8 % of 10,000: another 8 % fits in a different market, not in the same one (limit 10 %).
+        assert await breaker.get_exposure_by_market("1") == 800
+        assert await breaker.get_exposure_by_market("2") == 0
+        assert await breaker.check_exposure_per_market("2", D("800")) is None
+        assert "exceeded" in await breaker.check_exposure_per_market("1", D("800"))
+
+        async def fails(*_args, **_options) -> dict:
+            return {"status": "rejected", "error": "no"}
+        monkeypatch.setattr(executor._maker_policy, "execute_maker_order", fails)
+        await executor._place_order_from_signal({**signal, "asset_id": "2"}, bypass_filters=True)
+        assert await breaker.get_exposure_by_market("2") == 0
+        assert await breaker.get_total_exposure() == 800
+    finally:
+        # An open database would keep the interpreter alive after a failure.
+        await breaker.stop()

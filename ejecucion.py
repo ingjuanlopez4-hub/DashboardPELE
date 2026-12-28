@@ -929,11 +929,9 @@ class EjecutorOrdenes:
             return
 
         # 5. Track pending buy cost for available cash calculation
+        tracking_id = str(order_data["salt"])
         if side in ("BUY_YES", "BUY_NO"):
-            self._circuit_breaker.track_pending_buy(
-                order_data.get("salt", str(time.time())),
-                proposed_cost,
-            )
+            self._circuit_breaker.track_pending_buy(tracking_id, proposed_cost, asset_id)
 
         # 6. Maker-first placement via MakerPolicy
         # Cache the signal for callbacks (MakerPolicy polls order status)
@@ -1002,12 +1000,6 @@ class EjecutorOrdenes:
                 op_order_id = ""
                 op_error = f"maker_timeout_no_cross: {cross_reason}"
                 op_latency = maker_result.get("latency_ms", 0)
-
-                # Untrack pending buy
-                if side in ("BUY_YES", "BUY_NO"):
-                    self._circuit_breaker.untrack_pending_buy(
-                        order_data.get("salt", str(time.time())),
-                    )
         else:
             op_success = False
             op_order_id = ""
@@ -1022,6 +1014,9 @@ class EjecutorOrdenes:
         if not op_success:
             self._circuit_breaker.record_failure()
             self._last_error = op_error
+            # A purchase that did not happen exposes nothing. Filled ones stay
+            # tracked: the money is still at risk.
+            self._circuit_breaker.untrack_pending_buy(tracking_id)
 
         # Update PnL tracking
         if op_success and not self.dry_run:

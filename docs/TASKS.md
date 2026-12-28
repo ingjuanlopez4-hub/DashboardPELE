@@ -39,4 +39,6 @@
 | T-42 | P1 | Orden mínima en contratos y precio límite según el tick | T-14 | VERIFIED | Igual que la documentación oficial | `finance.test.js`, `portfolio.test.js`; `check:sources` |
 | T-43 | P1 | «Aciertas más que el mercado» exige significancia, por evento | T-10 | VERIFIED | Intervalo del 95 % | `portfolio.test.js` |
 | T-44 | P1 | Vender una posición en partes es una sola pérdida seguida | T-11 | VERIFIED | Casos calculados a mano | `portfolio.test.js` |
+| T-45 | P1 | Exposición del bot por mercado, sin órdenes fallidas | T-32 | VERIFIED | Caso calculado a mano | `test_bot_decisions.py` |
+| T-46 | P3 | Pruebas de carga | T-10 | VERIFIED | 20 000 operaciones en menos de 2 s; 300 libros simultáneos | `load.test.js` |
 | T-30 | P4 | Copiloto con OpenAI | clave | BLOCKED | Cita fuentes; PELE funciona sin él | — |

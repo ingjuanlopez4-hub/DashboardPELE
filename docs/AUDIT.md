@@ -55,4 +55,5 @@ Base: `1b570c0`. Estado: C = corregido y probado, A = abierto.
 | A-39 | P1 | Vender una posición en cinco partes contaba como cinco pérdidas y bloqueaba las compras | C |
 | A-40 | P1 | La salida de una orden límite se calculaba con compras por encima de su precio | C |
 | A-41 | P2 | Un activo sin moneda publicada se mostraba en dólares | C |
+| A-43 | P1 | El bot sumaba cada compra a la exposición de todos los mercados, y algunas órdenes fallidas seguían contando | C |
 | A-42 | P2 | El motivo de una venta rechazada desaparecía al instante | C |

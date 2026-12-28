@@ -16,5 +16,5 @@
 | 11 Aprendizaje | Hecha | Repetir `evaluate` cuando haya más datos |
 | 12 Alertas | Hecha en el navegador | Avisos de valor y riesgo con la página cerrada |
 | 13 Producción | Parcial | Registro central, límites de uso |
-| 14 Calidad | Parcial | Pruebas de carga |
+| 14 Calidad | Hecha en local | Carga contra el despliegue real |
 | 15 MVP | No cumplido | T-20 |

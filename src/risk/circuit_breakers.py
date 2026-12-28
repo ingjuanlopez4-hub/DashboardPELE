@@ -130,6 +130,8 @@ class CircuitBreakerManager:
         self._cooldown_until: float = 0.0
 
         self._pending_buy_costs: dict[str, Decimal] = {}
+        # Asset of each tracked purchase; without one it counts for every asset.
+        self._pending_buy_assets: dict[str, str] = {}
 
         # Track positions for stop-loss and trailing profit lock
         # position_id -> {entry_price, size, side, highest_price, unrealized_pnl_pct}
@@ -411,14 +413,16 @@ class CircuitBreakerManager:
         available = balance - pending_total
         return max(available, Decimal("0"))
 
-    def track_pending_buy(self, order_id: str, cost: Decimal) -> None:
+    def track_pending_buy(self, order_id: str, cost: Decimal, asset_id: str = "") -> None:
         self._pending_buy_costs[order_id] = cost
+        self._pending_buy_assets[order_id] = asset_id
         self._state.pending_buy_orders = json.dumps(
             {k: str(v) for k, v in self._pending_buy_costs.items()}
         )
 
     def untrack_pending_buy(self, order_id: str) -> None:
         self._pending_buy_costs.pop(order_id, None)
+        self._pending_buy_assets.pop(order_id, None)
         self._state.pending_buy_orders = json.dumps(
             {k: str(v) for k, v in self._pending_buy_costs.items()}
         )
@@ -428,7 +432,8 @@ class CircuitBreakerManager:
         asset_exposure = Decimal(str(positions.get(asset_id, "0")))
 
         for oid, cost in self._pending_buy_costs.items():
-            asset_exposure += cost
+            if self._pending_buy_assets.get(oid, "") in ("", asset_id):
+                asset_exposure += cost
 
         return asset_exposure
 
