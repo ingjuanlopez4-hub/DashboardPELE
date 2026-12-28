@@ -47,6 +47,8 @@ test("YES, NO and 50/50 resolutions pay the right side", () => {
   assert.equal(paper.settle(no, resolved([0, 1]), AT).cash, 1300);
   assert.equal(paper.settle(no, resolved([1, 0]), AT).cash, 900);
   assert.equal(paper.settle(no, resolved([0.5, 0.5]), AT).cash, 1100);
+  // Last fair market price: 400 contracts redeem at 0.36.
+  assert.equal(paper.settle(no, resolved([0.64, 0.36]), AT).cash, 1044);
 });
 
 test("rejects blocked, unaffordable and unexecutable purchases", () => {

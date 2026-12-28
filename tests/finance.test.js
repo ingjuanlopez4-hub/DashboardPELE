@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const finance = require("../web/assets/finance");
-const { decide, sensitivity, DEFAULT_LIMITS } = require("../web/assets/decision");
+const { riskChecks, decide, sensitivity, DEFAULT_LIMITS } = require("../web/assets/decision");
 
 const NO_FEES = { status: "available", rate: 0, exponent: 1 };
 const FEES = { status: "available", rate: 0.05, exponent: 1 };
@@ -106,7 +106,7 @@ test("random books conserve money, never exceed depth and round against the user
 });
 
 const NOW = Date.parse("2026-12-28T12:00:00Z");
-const MARKET = { conditionId: "0x1", eventId: "e1", category: "Economy" };
+const MARKET = { conditionId: "0x1", eventId: "e1", category: "Economy", fees: FEES };
 const BOOK = {
   status: "available", fetchedAt: new Date(NOW - 5000).toISOString(),
   bids: [{ price: 0.49, size: 1000 }], asks: [{ price: 0.5, size: 1000 }]
@@ -151,4 +151,21 @@ test("sensitivity recomputes execution in each scenario", () => {
   assert.ok(by["Comisión ×2"].expectedValue < base);
   assert.equal(by["Capital ×5"].partial, true);
   assert.ok(rows[1].expectedValue < base && rows[2].expectedValue > base);
+});
+
+test("blocks orders below the minimum the market accepts", () => {
+  const market = { conditionId: "m", category: "Politics", minimumOrderSize: 5 };
+  const exposure = { equity: 1000, cash: 1000, committed: 0, byEvent: {}, byCategory: {}, eventKey: () => "e", drawdown: 0, consecutiveLosses: 0 };
+  const check = capital => riskChecks({ capital, market, exposure, limits: DEFAULT_LIMITS }).find(item => item.key === "minimum");
+  assert.equal(check(4.99).passed, false);
+  assert.equal(check(5).passed, true);
+});
+
+test("waits when leaving a cheap contract would cost most of the money", () => {
+  const book = { ...BOOK, bids: [{ price: 0.01, size: 5000 }], asks: [{ price: 0.02, size: 5000 }] };
+  const result = evaluate({ book, input: { probability: 0.2 } });
+  assert.ok(result.spread <= DEFAULT_LIMITS.maxSpread, "one cent passes the spread limit");
+  assert.equal(result.status, "WAIT");
+  assert.ok(result.roundTripLoss > 0.5);
+  assert.ok(result.unfavorable.some(text => text.startsWith("Vender justo después")));
 });

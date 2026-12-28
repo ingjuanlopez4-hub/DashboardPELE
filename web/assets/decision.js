@@ -12,7 +12,7 @@
   const DEFAULT_LIMITS = Object.freeze({
     maxTradePct: 0.03, maxEventPct: 0.1, maxCategoryPct: 0.25, maxExposurePct: 0.5,
     maxDrawdownPct: 0.15, maxConsecutiveLosses: 5,
-    maxSpread: 0.05, maxSlippage: 0.03, maxBookAgeSeconds: 60
+    maxSpread: 0.05, maxSlippage: 0.03, maxRoundTripLoss: 0.15, maxBookAgeSeconds: 60
   });
 
   const REASONS = {
@@ -53,6 +53,12 @@
       passed: exposure.consecutiveLosses < limits.maxConsecutiveLosses,
       text: `Pérdidas consecutivas: ${exposure.consecutiveLosses} de un máximo de ${limits.maxConsecutiveLosses}`
     });
+    if (market.minimumOrderSize > 0) {
+      checks.push({
+        key: "minimum", label: "Orden mínima del mercado", value: capital, limit: market.minimumOrderSize, passed: capital >= market.minimumOrderSize,
+        text: `El mercado ${capital >= market.minimumOrderSize ? "admite" : "rechaza"} este tamaño: mínimo ${market.minimumOrderSize} USDC`
+      });
+    }
     checks.push({
       key: "cash", label: "Capital disponible", value: capital, limit: exposure.cash, passed: capital <= exposure.cash,
       text: capital <= exposure.cash ? "Hay capital disponible suficiente" : "El capital disponible no alcanza"
@@ -92,6 +98,13 @@
     const slippage = execution.averagePrice - execution.bestPrice;
     (quote.spread <= limits.maxSpread ? favorable : unfavorable).push(`Spread de ${points(quote.spread)}`);
     (slippage <= limits.maxSlippage ? favorable : unfavorable).push(`Deslizamiento de ${points(slippage)} para este tamaño`);
+    // Cents of spread say little about cheap contracts: 1 of 2 cents is half the money.
+    const exit = finance.sell(book.bids, execution.shares, market.fees);
+    base.roundTripLoss = exit.status === "filled" ? 1 - exit.total / execution.total : null;
+    const costlyExit = base.roundTripLoss === null || base.roundTripLoss > limits.maxRoundTripLoss;
+    (costlyExit ? unfavorable : favorable).push(base.roundTripLoss === null
+      ? "El libro no permite vender toda la posición ahora"
+      : `Vender justo después de comprar perdería ${percent(base.roundTripLoss)} del capital`);
     if (execution.status === "partial") unfavorable.push("El libro no cubre todo el capital: ejecución parcial");
     if (probability === null) {
       return finish("WATCH", "Sin una estimación independiente no hay ventaja que evaluar. El precio del mercado no puede ser su propia referencia.", "Cuando tengas una estimación propia");
@@ -119,6 +132,7 @@
     if (quote.spread > limits.maxSpread || slippage > limits.maxSlippage || execution.status === "partial") {
       return finish("WAIT", "Hay valor esperado positivo, pero la ejecución es demasiado cara o incompleta.", "Cuando mejore la liquidez");
     }
+    if (costlyExit) return finish("WAIT", "Hay valor esperado positivo solo si mantienes hasta la resolución: salir antes sería demasiado caro.", "Cuando mejore la liquidez de compra");
     if (base.worstCase.expectedValue <= 0) return finish("WAIT", "La ventaja desaparece dentro de tu propio margen de incertidumbre.", "Cuando reduzcas la incertidumbre o mejore el precio");
     return finish("ANALYZE", "La ventaja resiste costes y margen declarado. No está validada: depende de que tu estimación sea correcta.", "Antes de operar y ante cualquier noticia");
   }

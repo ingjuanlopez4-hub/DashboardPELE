@@ -358,12 +358,17 @@ function normalizeRegionalSources(raw) {
   return { status: items.length ? "available" : "unavailable", region: "latam", items };
 }
 
-/* Final payouts per outcome, only once Gamma reports the resolution as final. */
+/*
+ * Final payouts per outcome, only once Gamma reports the resolution as final:
+ * `umaResolutionStatus` on v1 markets and `resolutionStatus` on v2. Payouts can
+ * be any price when the rules settle at the last fair market price.
+ */
 function normalizeResolution(raw, prices) {
-  const final = raw.closed === true && String(raw.umaResolutionStatus || "").toLowerCase() === "resolved";
+  const final = raw.closed === true && [raw.umaResolutionStatus, raw.resolutionStatus]
+    .some(status => String(status || "").toLowerCase() === "resolved");
   if (!final) return { status: "pending", payouts: null };
   const total = prices.reduce((sum, price) => sum + (price ?? NaN), 0);
-  if (prices.length !== 2 || !prices.every(price => [0, 0.5, 1].includes(price)) || total !== 1) {
+  if (prices.length !== 2 || !prices.every(price => price >= 0 && price <= 1) || !(Math.abs(total - 1) < 1e-6)) {
     return { status: "inconsistent", payouts: null };
   }
   return { status: "resolved", payouts: prices };
@@ -488,15 +493,18 @@ async function enrichMarketStructure(markets, fetchImpl) {
   };
 }
 
+const CATEGORY_TAGS = ["Sports", "Esports", "Crypto", "Geopolitics", "Politics", "Finance", "Economy", "Tech", "Weather", "Mentions", "Culture"];
+
 function category(raw) {
   const explicit = String(raw.category || "").trim();
   if (explicit) return explicit.replace(/\b\w/g, letter => letter.toUpperCase());
   if (raw.sportsMarketType) return "Sports";
 
-  for (const tag of jsonList(raw.tags)) {
-    const label = tag && typeof tag === "object" ? tag.label : tag;
-    if (label) return String(label).trim().replace(/\b\w/g, letter => letter.toUpperCase());
-  }
+  // Tags mix topics with places and dates: prefer the broad topic, so that
+  // category exposure is not split across narrow labels.
+  const labels = jsonList(raw.tags).map(tag => String((tag && typeof tag === "object" ? tag.label : tag) || "").trim()).filter(Boolean);
+  const topic = CATEGORY_TAGS.find(name => labels.some(label => label.toLowerCase() === name.toLowerCase()));
+  if (topic || labels.length) return (topic || labels[0]).replace(/\b\w/g, letter => letter.toUpperCase());
 
   const text = [raw.question, raw.slug, raw.description].map(value => String(value || "")).join(" ").toLowerCase();
   const groups = [
@@ -584,7 +592,8 @@ async function fetchMarkets(limit = DEFAULT_LIMIT, offset = 0, fetchImpl = globa
     limit: String(safeLimit),
     offset: String(safeOffset),
     order: "volume24hr",
-    ascending: "false"
+    ascending: "false",
+    include_tag: "true"
   });
 
   const controller = new AbortController();
@@ -618,6 +627,7 @@ async function fetchMarketsById(conditionIds, fetchImpl = globalThis.fetch) {
     const url = new URL(GAMMA_MARKETS_URL);
     url.searchParams.set("limit", String(conditionIds.length));
     url.searchParams.set("closed", closed);
+    url.searchParams.set("include_tag", "true");
     for (const id of conditionIds) url.searchParams.append("condition_ids", id);
     return fetchJson(url, fetchImpl, TIMEOUT_MS);
   });

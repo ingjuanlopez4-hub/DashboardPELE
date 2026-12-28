@@ -481,7 +481,19 @@ test("publishes fees, outcome tokens and final resolutions per market", () => {
   const closed = { ...RAW_MARKET, closed: true, outcomePrices: '["1", "0"]' };
   assert.equal(normalizeMarket(closed).resolution.status, "pending");
   assert.deepEqual(normalizeMarket({ ...closed, umaResolutionStatus: "resolved" }).resolution, { status: "resolved", payouts: [1, 0] });
-  assert.equal(normalizeMarket({ ...closed, umaResolutionStatus: "resolved", outcomePrices: '["0.98", "0.02"]' }).resolution.status, "inconsistent");
+  assert.equal(normalizeMarket({ ...closed, umaResolutionStatus: "resolved", outcomePrices: '["0.98", "0.05"]' }).resolution.status, "inconsistent");
+  // v2 markets use another field and may settle at the last fair market price.
+  const v2 = { ...closed, version: "v2", resolutionStatus: "resolved" };
+  assert.deepEqual(normalizeMarket(v2).resolution.payouts, [1, 0]);
+  assert.deepEqual(normalizeMarket({ ...v2, outcomePrices: '["0.64", "0.36"]' }).resolution.payouts, [0.64, 0.36]);
+  assert.equal(normalizeMarket({ ...v2, resolutionStatus: "active" }).resolution.status, "pending");
+  assert.equal(normalizeMarket({ ...v2, closed: false }).resolution.status, "pending");
+});
+
+test("groups narrow tags under their broad category", () => {
+  const tags = labels => labels.map(label => ({ label }));
+  assert.equal(normalizeMarket({ ...RAW_MARKET, category: null, tags: tags(["Cuba", "World", "Politics"]) }).category, "Politics");
+  assert.equal(normalizeMarket({ ...RAW_MARKET, category: null, tags: tags(["Chess"]) }).category, "Chess");
   assert.equal(normalizeMarket(RAW_MARKET).fees.status, "unavailable");
 });
 
