@@ -3,12 +3,14 @@
 **Bot de trading algorítmico para Polymarket** · Combina tres señales independientes (Wick‑Fishing, FinBERT, Monte Carlo) con ejecución segura, circuit breakers y generación automática de whitepapers.
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](#)
-[![Tests](https://img.shields.io/badge/tests-467%20passing-green.svg)](#)
+[![CI](https://github.com/ingjuanlopez4-hub/DashboardPELE/actions/workflows/ci.yml/badge.svg)](https://github.com/ingjuanlopez4-hub/DashboardPELE/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#)
 
 ---
 
-**PELE** is a production-grade algorithmic trading bot for [Polymarket](https://polymarket.com) prediction markets. It fuses three independent signal sources — order‑book manipulation detection, financial NLP sentiment, and Monte Carlo simulation — into a single trading decision, executes through the CLOB API with full lifecycle management, and can auto‑generate professional HTML whitepapers with interactive Plotly charts.
+> **Status:** no strategy here has demonstrated an edge. Everything is simulated unless `DRY_RUN=false`. Start with [`PROGRESS.md`](PROGRESS.md) and [`docs/`](docs/).
+
+**PELE** is an experimental algorithmic trading bot for [Polymarket](https://polymarket.com) prediction markets. It fuses three independent signal sources — order‑book manipulation detection, financial NLP sentiment, and Monte Carlo simulation — into a single trading decision, executes through the CLOB API with full lifecycle management, and can auto‑generate professional HTML whitepapers with interactive Plotly charts.
 
 ## Features
 
@@ -29,7 +31,7 @@ Signals are fused via configurable weights (`w_wick`, `w_sentiment`, `w_montecar
 3. **Market Selection** — Configurable thresholds (min score, volume, liquidity, probability range, days to resolution).
 4. **Backtest** — Chronologically replays persisted per-token prices (with date filters and an explicit synthetic fallback) across selected markets.
 5. **Parameter Sweep** — Grid search over `min_edge`, `kelly_fraction`, `max_position_size`, and signal weights.
-6. **Robustness Analysis** — Permutation test (10,000 shuffles), Monte Carlo equity bands (95/99%), out‑of‑sample test.
+6. **Robustness Analysis** — Block bootstrap test of the mean return, bootstrap equity bands, chronological holdout on observed prices.
 7. **Whitepaper Generation** — Professional HTML report with Plotly interactive charts (equity curves, drawdown, heatmaps, distributions).
 
 ### Live Trading Pipeline
@@ -106,7 +108,8 @@ Strategy parameters and circuit‑breaker thresholds are tuned in `src/config/li
 ### Web dashboard (Vercel)
 
 The repository includes a serverless market dashboard in `web/` with public API
-functions in `api/`. It displays live Gamma market data without exposing wallet
+functions in `api/`. It has three screens: decision center, opportunity analyzer and paper portfolio.
+It displays live Gamma market data without exposing wallet
 credentials or running the trading loop in Vercel.
 It also exposes `/api/projection` for credential-free Yahoo Finance history/current
 prices and TypeScript GBM distributions, refreshed by the browser every five minutes.
@@ -170,32 +173,13 @@ python scripts/entry_point.py backtest --top-n 20
 python scripts/entry_point.py live
 
 # Start live trading with real funds (only after dry-run validation!)
-python scripts/entry_point.py live --dry-run false
+DRY_RUN=false python scripts/entry_point.py live
 
 # Pre-flight checklist — verifies API keys, wallet, balance, WebSocket, circuit breakers
 python scripts/entry_point.py check
 
 # Standalone whitepaper pipeline (more options)
 python scripts/run_whitepaper_pipeline.py --top-n 50 --no-sweep --log-level DEBUG
-```
-
-### Example output
-
-```
-Markets discovered:  10100
-Markets tracked:      10022
-Markets selected:        50
-
-BACKTEST COMPLETE in 148.3 seconds
-  Net PnL:            +152.40 USDC
-  Sharpe ratio:        1.2345
-  Sortino ratio:       1.8765
-  Max drawdown:        8.23%
-  Win rate:            55.2%
-  Total trades:        487
-  Profit factor:       1.4523
-
-Whitepaper generated: whitepaper_output/whitepaper_20260516.html
 ```
 
 ---
@@ -245,11 +229,11 @@ pele/
 │   └── whitepaper/
 │       ├── strategy_runner.py      # Backtest engine (trades over historical data)
 │       ├── parameter_sweep.py      # Grid search over strategy parameters
-│       ├── robustness_analyzer.py  # Permutation test, MC equity, OOS test
+│       ├── robustness_analyzer.py  # Bootstrap test, equity bands, holdout
 │       ├── whitepaper_generator.py # HTML + Plotly report generator
 │       ├── whitepaper_data_collector.py  # Orchestrates data collection
 │       └── universe_analyzer.py    # Market universe statistics
-├── tests/                          # 467 tests (unit + integration)
+├── tests/                          # Unit, integration and browser tests
 │   ├── test_archivo.py
 │   ├── test_ejecucion.py
 │   ├── test_estrategia.py
@@ -277,7 +261,7 @@ pele/
 
 ## Testing
 
-The project includes **467 tests** (unit + integration). All pass with zero warnings on Python 3.11+.
+Latest results are in [`PROGRESS.md`](PROGRESS.md); web and browser commands in [`docs/TESTING.md`](docs/TESTING.md).
 
 ```bash
 # Run full suite
@@ -338,7 +322,7 @@ Before deploying with real funds:
 
 Contributions are welcome. Please open an issue or pull request.
 
-- Ensure all 467 tests still pass: `python -m pytest tests/ -v`
+- Ensure all tests still pass: `python -m pytest tests/ -v`
 - Follow existing code conventions (Decimal for money, async/await, type hints)
 - Add tests for new functionality
 

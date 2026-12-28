@@ -8,6 +8,9 @@ static dashboard and short-lived Node.js functions for public analysis only.
 - `web/`: static HTML, CSS, and JavaScript. There is no build step.
 - `api/markets.js`: paginated Node.js serverless proxy to the public Gamma API. It
   normalizes the payload and caches each page at Vercel's edge for 60 seconds.
+- `api/book.js`: Node.js proxy to the public CLOB order book of one outcome.
+- `web/assets/finance.js`, `decision.js`, `portfolio.js`: pure modules for execution costs,
+  decisions and the paper ledger. See `docs/ARCHITECTURE.md`.
 - `serverless/market-data.js`: dependency-free Gamma client and response normalization.
 - `api/health.js`: lightweight Node.js liveness endpoint.
 - `api/projection.ts`: validated Yahoo Finance proxy and TypeScript GBM endpoint for
@@ -40,7 +43,7 @@ For markets with more than seven days until expiry, the server runs 1,000 seeded
 Geometric Brownian Motion paths in log-odds space. Volatility is calibrated from
 Gamma's observed price changes and spread when available, otherwise the response
 marks the 0.50 annualized volatility as an explicit assumption. The API returns the
-P5, median, mean and P95 projection under `market.gbm`; these are model outputs, not
+P5, median, mean and P95 projection (the mean equals the market price by construction) under `market.gbm`; these are model outputs, not
 observed prices or guaranteed forecasts.
 
 Each market also includes a `signalDossier` with a semantic status (`monitoring`,
