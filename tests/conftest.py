@@ -28,18 +28,6 @@ def base64_test_secret() -> str:
     return base64.b64encode(b"x" * 32).decode()
 
 
-@pytest.fixture(scope="session")
-def event_loop():
-    loop = asyncio.new_event_loop()
-    yield loop
-    try:
-        loop.run_until_complete(asyncio.sleep(0.1))
-    except RuntimeError:
-        pass
-    loop.shutdown_asyncgens()
-    loop.close()
-
-
 @pytest.fixture
 def event_queue() -> asyncio.Queue:
     return asyncio.Queue()

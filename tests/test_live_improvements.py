@@ -936,7 +936,7 @@ class TestAlertManager:
         from src.live.alerting import AlertManager
 
         manager = AlertManager()
-        await manager.start()
+        # The sender loop stays stopped: it would race with the queue assertions.
 
         # First alert should be queued
         await manager.send_alert("CRITICAL", "Test1", "Msg1", alert_type="test")
@@ -967,7 +967,7 @@ class TestAlertManager:
         from src.live.alerting import AlertManager
 
         manager = AlertManager()
-        await manager.start()
+        # The sender loop stays stopped: it would race with the queue assertions.
 
         await manager.send_alert("CRITICAL", "A", "Msg", alert_type="type_a")
         await manager.send_alert("CRITICAL", "B", "Msg", alert_type="type_b")

@@ -489,8 +489,13 @@ class TestModelFallback:
             use_onnx=True, device="cpu",
         )
         with patch("src.strategy.finbert_sentiment._OPTIMUM_AVAILABLE", False), \
-             patch("src.strategy.finbert_sentiment._ONNXRUNTIME_AVAILABLE", False):
+             patch("src.strategy.finbert_sentiment._ONNXRUNTIME_AVAILABLE", False), \
+             patch("src.strategy.finbert_sentiment._TORCH_AVAILABLE", True), \
+             patch.object(analyzer, "_load_pytorch") as load_pytorch:
             await analyzer.load_model()
+        # The PyTorch loader is stubbed: this verifies the fallback order without
+        # needing the optional torch/transformers packages or a model download.
+        load_pytorch.assert_called_once()
         assert analyzer.sentiment_available is True
         assert analyzer._loaded is True
 

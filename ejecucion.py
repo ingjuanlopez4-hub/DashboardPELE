@@ -741,7 +741,7 @@ class EjecutorOrdenes:
     def _sign_order(self, typed_data: dict) -> str:
         encoded = encode_typed_data(full_message=typed_data)
         signed = Account.sign_message(encoded, private_key=self._private_key)
-        return "0x" + signed.signature.hex()
+        return "0x" + bytes(signed.signature).hex()
 
     # ── Raw Send (called by OrderLifecycleManager) ────────────────────
 

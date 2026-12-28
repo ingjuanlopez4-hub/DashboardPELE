@@ -25,7 +25,7 @@ def create_ws_auth_payload(
     # EIP-191 standard sign (encode_defunct wraps with \x19Ethereum Signed Message:\n...)
     signable = encode_defunct(text=message)
     signed = Account.sign_message(signable, private_key=private_key)
-    signature = "0x" + signed.signature.hex()
+    signature = "0x" + bytes(signed.signature).hex()
 
     logger.info(
         "L1 WebSocket auth payload: address=%s timestamp=%d chain_id=%d",
