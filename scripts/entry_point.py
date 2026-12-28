@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # ── live ──────────────────────────────────────────────────────────
     lv = subparsers.add_parser("live", help="Inicia modo trading en vivo")
-    lv.add_argument("--dry-run", action="store_true", default=True, help="Órdenes simuladas")
+    lv.add_argument("--dry-run", action="store_true", help="Forzar órdenes simuladas, incluso con DRY_RUN=false")
     lv.add_argument("--db", default="bot_state.db", help="Ruta a SQLite")
     lv.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
 
@@ -106,12 +106,10 @@ async def cmd_whitepaper(args: argparse.Namespace) -> int:
 
 
 async def cmd_live(args: argparse.Namespace) -> int:
-    dry_run = args.dry_run
-    env_dry_run = os.environ.get("DRY_RUN", "true").lower()
-    if env_dry_run in ("false", "0", "no"):
-        dry_run = False
-
+    from src.config.live_settings import is_dry_run
     from src.live.preflight import run_preflight, print_preflight_summary
+
+    dry_run = is_dry_run(args.dry_run)
 
     if not dry_run:
         preflight = await run_preflight()
@@ -120,6 +118,9 @@ async def cmd_live(args: argparse.Namespace) -> int:
             return 2
 
     from scripts.run_live import main as live_main
+    sys.argv = ["run_live", "--db", args.db, "--log-level", args.log_level]
+    if args.dry_run:
+        sys.argv.append("--dry-run")
     return await live_main()
 
 

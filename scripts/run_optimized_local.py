@@ -65,7 +65,7 @@ from src.config.optimization_settings import LOCAL_OPTIMIZATION_CONFIG
 from estrategia import MotorEstrategia
 from ejecucion import EjecutorOrdenes
 from ingesta import IngestaCLOB
-from src.config.live_settings import get_live_config, RISK
+from src.config.live_settings import get_live_config, is_dry_run, RISK
 
 logging.basicConfig(
     level=logging.INFO,
@@ -90,7 +90,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Simulate orders without sending to CLOB",
+        help="Force simulated orders. Real orders additionally need DRY_RUN=false",
     )
     parser.add_argument(
         "--markets",
@@ -119,7 +119,9 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Enable DEBUG logging",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    args.dry_run = is_dry_run(args.dry_run)
+    return args
 
 
 async def async_main(args: argparse.Namespace) -> int:

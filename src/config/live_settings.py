@@ -24,6 +24,7 @@ MIGRATION GUIDE (to activate live mode):
      - monitor_interval_seconds (60): cron monitor frequency
 """
 
+import os
 from decimal import Decimal
 from typing import Any
 
@@ -349,6 +350,11 @@ MONITORING: dict[str, Any] = {
 }
 
 # ── Compute full config ────────────────────────────────────────────────
+
+def is_dry_run(requested: bool = False) -> bool:
+    """Real orders need DRY_RUN=false; an explicit --dry-run always wins."""
+    return requested or os.environ.get("DRY_RUN", "true").strip().lower() not in ("false", "0", "no")
+
 
 def get_live_config() -> dict[str, Any]:
     """Return the complete live mode configuration as a single dict."""

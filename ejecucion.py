@@ -153,7 +153,7 @@ class EjecutorOrdenes:
     def __init__(
         self,
         signal_queue: asyncio.Queue,
-        dry_run: bool = False,
+        dry_run: bool = True,
         execution_log_queue: asyncio.Queue | None = None,
         db_path: str = "bot_state.db",
     ) -> None:

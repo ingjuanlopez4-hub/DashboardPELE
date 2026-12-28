@@ -32,6 +32,7 @@ sys.path.insert(0, _project_root)
 
 load_dotenv(os.path.join(_project_root, ".env"))
 
+from src.config.live_settings import is_dry_run
 from estrategia import MotorEstrategia
 from ejecucion import EjecutorOrdenes
 from ingesta import IngestaCLOB
@@ -67,8 +68,7 @@ Examples:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        default=True,
-        help="Run in dry-run mode (default: True; set DRY_RUN=false env var for live)",
+        help="Force simulated orders. Real orders additionally need DRY_RUN=false",
     )
     parser.add_argument(
         "--db",
@@ -88,10 +88,7 @@ async def main() -> int:
     args = parse_args()
     setup_logging(args.log_level)
 
-    dry_run = args.dry_run
-    env_dry_run = os.environ.get("DRY_RUN", "true").lower()
-    if env_dry_run in ("false", "0", "no"):
-        dry_run = False
+    dry_run = is_dry_run(args.dry_run)
 
     if not dry_run:
         missing = [
