@@ -123,3 +123,31 @@ test("CSV escapes quotes and neutralises spreadsheet formulas", () => {
   assert.ok(csv.includes(`"'=HYPERLINK(""x""), ""q"""`));
   assert.ok(csv.startsWith("at,kind,question"));
 });
+
+test("a backup is imported only if its movements explain it", () => {
+  const market = { ...MARKET, conditionId: `0x${"a".repeat(64)}` };
+  const buy = (state, id, outcomeIndex) => paper.openPosition(state, { id, market, outcomeIndex, execution: finance.buy([{ price: 0.37, size: 1e5 }], 70, FEES), decision: DECISION, at: AT });
+  let state = buy(buy(paper.create(1000, AT), "a", 0), "b", 1);
+  state = paper.sellPosition(state, { id: "s", positionId: "1", execution: finance.sell([{ price: 0.41, size: 1e5 }], 33.333333, FEES), at: AT });
+  state = paper.placeOrder(state, { id: "o", market, outcomeIndex: 0, capital: 50, limitPrice: 0.3, fees: FEES, decision: DECISION, at: AT });
+  state = paper.matchOrder(state, "o", { status: "available", tokenId: "1", sourceTimestamp: "1", asks: [{ price: 0.29, size: 40 }] }, AT);
+  const read = value => paper.parseBackup(JSON.stringify(value));
+  assert.equal(state.orders[0].status, "open", "part of the order is still reserved");
+  assert.deepEqual(read(state), state);
+  const settled = paper.settle(state, { ...market, resolution: { status: "resolved", payouts: [0.64, 0.36] } }, AT);
+  assert.deepEqual(read(settled), settled);
+  assert.deepEqual(read(paper.create(1000, AT)).trades, []);
+
+  assert.throws(() => paper.parseBackup("no"), /no es una copia/);
+  assert.throws(() => read({ ...state, mode: "LIVE" }), /no es una copia/);
+  assert.throws(() => read({ ...state, version: 2 }), /otra versión/);
+  assert.throws(() => read({ ...state, cash: state.cash + 0.01 }), /efectivo no cuadra/);
+  assert.throws(() => read({ ...state, trades: state.trades.slice(1) }), /no cuadran/);
+  const [first, ...rest] = state.positions;
+  assert.throws(() => read({ ...state, positions: [{ ...first, shares: first.shares + 1 }, ...rest] }), /posiciones no cuadran/);
+  assert.throws(() => read({ ...state, positions: rest }), /posiciones no cuadran/);
+  for (const broken of [{ conditionId: "x" }, { tokenId: "1&a=b" }, { question: null }, { at: "ayer" }]) {
+    assert.throws(() => read({ ...state, decisions: [{ ...state.decisions[0], ...broken }] }), /dañada/);
+  }
+  assert.throws(() => read({ ...state, trades: [...state.trades, state.trades[0]] }), /dañada/);
+});

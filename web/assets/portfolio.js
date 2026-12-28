@@ -39,6 +39,58 @@
     return state;
   }
 
+  /*
+   * A backup comes from outside: besides its shape, its movements must explain
+   * its cash and its positions, or every later figure would be wrong.
+   */
+  function parseBackup(text) {
+    const fail = reason => { throw new PortfolioError(`No se puede importar: ${reason}.`); };
+    let state;
+    try { state = JSON.parse(text); } catch { fail("el archivo no es una copia de PELE"); }
+    if (state?.mode !== "PAPER_TRADING") fail("el archivo no es una copia de PELE");
+    if (state.version !== VERSION) fail("es de otra versión de PELE");
+    try { validate(state); } catch { fail("la copia está incompleta o dañada"); }
+    const amount = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
+    const share = value => amount(value) && value <= 1;
+    const optional = (test, value) => value === null || value === undefined || test(value);
+    const date = value => typeof value === "string" && Number.isFinite(Date.parse(value));
+    const contract = item => /^0x[0-9a-f]{64}$/i.test(item.conditionId) && /^\d{1,80}$/.test(item.tokenId) && [0, 1].includes(item.outcomeIndex)
+      && ["eventId", "question", "category", "outcome"].every(key => typeof item[key] === "string");
+    const unique = items => new Set(items.map(item => item.id)).size === items.length && items.every(item => typeof item.id === "string" && item.id);
+    const shapes = state.positions.every(item => contract(item) && item.shares > 0)
+      && state.orders.every(item => contract(item) && date(item.at) && share(item.limitPrice) && ["open", "filled", "cancelled"].includes(item.status)
+        && Number.isInteger(item.fills) && item.fills >= 0 && finance.takerFee(1, 0.5, item.fees) !== null)
+      && state.trades.every(item => contract(item) && date(item.at) && ["BUY", "SELL", "SETTLE"].includes(item.kind) && share(item.price)
+        && [item.shares, item.amount, item.fees].every(amount) && (item.kind === "BUY" ? item.realized === null : amount(item.cost) && Number.isFinite(item.realized)))
+      && state.decisions.every(item => contract(item) && date(item.at) && typeof item.status === "string" && typeof item.note === "string"
+        && optional(share, item.probability) && optional(share, item.marketProbability) && optional(amount, item.capital) && optional(amount, item.shares)
+        && (item.result === null || share(item.result?.payout)))
+      && state.equity.length > 0 && state.equity.every(item => date(item.at))
+      && [state.positions, state.orders, state.trades, state.decisions].every(unique);
+    if (!shapes) fail("la copia está incompleta o dañada");
+
+    const micro = finance.toMicro;
+    const ledger = new Map();
+    let cash = micro(state.initialCash) - micro(reserved(state));
+    for (const trade of state.trades) {
+      const held = ledger.get(trade.tokenId) || { shares: 0n, cost: 0n };
+      const buy = trade.kind === "BUY";
+      cash += buy ? -micro(trade.amount) : micro(trade.amount);
+      held.shares += buy ? micro(trade.shares) : -micro(trade.shares);
+      held.cost += buy ? micro(trade.amount) : -micro(trade.cost);
+      if (held.shares < 0n || !buy && micro(trade.realized) !== micro(trade.amount) - micro(trade.cost)) fail("sus operaciones no cuadran");
+      ledger.set(trade.tokenId, held);
+    }
+    for (const position of state.positions) {
+      const held = ledger.get(position.tokenId);
+      if (!held || held.shares !== micro(position.shares) || held.cost !== micro(position.cost)) fail("sus posiciones no cuadran con sus operaciones");
+      ledger.delete(position.tokenId);
+    }
+    if ([...ledger.values()].some(held => held.shares !== 0n)) fail("sus posiciones no cuadran con sus operaciones");
+    if (cash !== micro(state.cash)) fail("su efectivo no cuadra con sus operaciones");
+    return state;
+  }
+
   const reserved = state => add(0, ...state.orders.filter(order => order.status === "open").map(order => order.reserved));
   const committed = state => add(0, ...state.positions.map(position => position.cost));
 
@@ -332,7 +384,7 @@
   }
 
   const portfolio = {
-    PortfolioError, MIN_SAMPLE, create, validate, recordDecision, openPosition, placeOrder, matchOrder, cancelOrder,
+    PortfolioError, MIN_SAMPLE, create, validate, parseBackup, recordDecision, openPosition, placeOrder, matchOrder, cancelOrder,
     sellPosition, settle, valuation, markEquity, drawdown, exposure, performance, stress, toCsv, eventKey
   };
   if (typeof module !== "undefined" && module.exports) module.exports = portfolio;

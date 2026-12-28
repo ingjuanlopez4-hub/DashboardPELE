@@ -239,6 +239,28 @@ for (const [name, context] of [
       const [download] = await Promise.all([page.waitForEvent("download"), page.click("#portfolio-csv")]);
       assert.equal(download.suggestedFilename(), "pele-operaciones-simuladas.csv");
 
+      // The backup restores the same portfolio, also over a damaged one.
+      const [copy] = await Promise.all([page.waitForEvent("download"), page.click("#portfolio-backup")]);
+      const file = await copy.path();
+      const before = await page.evaluate(() => localStorage.getItem("pele-paper-v1"));
+      await page.evaluate(() => localStorage.setItem("pele-paper-v1", "{broken"));
+      await page.reload();
+      await page.locator("#import-portfolio > summary").click();
+      const replace = page.getByRole("button", { name: "Reemplazar mi portafolio" });
+      const wrong = JSON.stringify({ ...JSON.parse(before), cash: 5000 });
+      await page.setInputFiles('#portfolio-import [name="file"]', { name: "x.json", mimeType: "application/json", buffer: Buffer.from(wrong) });
+      await page.getByText("su efectivo no cuadra").waitFor();
+      assert.equal(await replace.isDisabled(), true);
+      await page.setInputFiles('#portfolio-import [name="file"]', { name: "pele.json", mimeType: "application/json", buffer: require("node:fs").readFileSync(file) });
+      await page.getByText("Copia válida").waitFor();
+      await noOverflow(page, "import");
+      await shot("5-importar");
+      assert.equal(await page.evaluate(() => localStorage.getItem("pele-paper-v1")), "{broken");
+      await replace.click();
+      await page.getByText("Portafolio importado.").waitFor();
+      const restored = JSON.parse(await page.evaluate(() => localStorage.getItem("pele-paper-v1")));
+      for (const key of ["cash", "trades", "decisions", "positions"]) assert.deepEqual(restored[key], JSON.parse(before)[key], key);
+
       await page.evaluate(() => localStorage.setItem("pele-paper-v1", "{broken"));
       await page.goto(`${base}/#centro`);
       await page.reload();

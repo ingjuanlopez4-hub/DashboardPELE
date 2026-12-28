@@ -108,6 +108,7 @@
 .equity-scale { display: flex; flex-direction: column; justify-content: space-between; color: var(--muted); font-size: .8rem; }
 .chart-readout { grid-column: 2; margin: .3rem 0 0; color: var(--muted); font-size: .85rem; }
 .reset-portfolio { margin-top: 2.5rem; border-top: 1px solid var(--ink); }
+#import-portfolio + .reset-portfolio { margin-top: 0; }
 .reset-portfolio form { max-width: 460px; display: grid; gap: .9rem; }
 .analyze-link { min-height: 44px; padding: .5rem 1rem; display: inline-flex; align-items: center; justify-content: center; color: #fff; background: var(--signal); font-weight: 700; text-decoration: none; }
 .view > .workspace { border-top: 1px solid var(--ink); }

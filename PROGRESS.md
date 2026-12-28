@@ -4,7 +4,7 @@
 
 - **Objetivo actual:** que las cifras y decisiones de PELE sean correctas y verificables.
 - **Fase activa:** P0 (integridad financiera) cerrada en simulación, incluido el bot. Quedan fallos del modo real, que no se usa. Fases 4 y 11 hechas.
-- **Última tarea verificada:** T-36, comprobación de las fuentes. En esta sesión también T-16, T-23 a T-26 y T-31 a T-35.
+- **Última tarea verificada:** T-38, importar la copia de seguridad. En esta sesión también T-16, T-23 a T-26 y T-31 a T-36.
 - **Archivos modificados:** `git diff --stat 942e1b9..HEAD`.
 
 ## Pruebas (2026-12-28)
@@ -12,7 +12,7 @@
 | Comprobación | Resultado |
 |---|---|
 | `npm run typecheck` | Sin errores |
-| `npm run test:web` | 91 pasan |
+| `npm run test:web` | 92 pasan |
 | `npm run test:e2e` | 4 pasan: 1280, 820, Pixel 7 y 320 px |
 | `python -m pytest tests` | 653 pasan, 1 omitida (`prometheus_client` no instalado) |
 | `python whitepaper.py --test` | Termina bien con 400 operaciones sintéticas |

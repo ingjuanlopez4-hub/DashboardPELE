@@ -667,6 +667,48 @@
   $("#portfolio-refresh").addEventListener("click", refreshPortfolio);
   $("#portfolio-csv").addEventListener("click", () => download("pele-operaciones-simuladas.csv", `\uFEFF${paper.toCsv(session.state)}`, "text/csv;charset=utf-8"));
   $("#portfolio-backup").addEventListener("click", () => download("pele-portafolio-simulado.json", session.damaged || JSON.stringify(session.state, null, 2), "application/json"));
+  const importForm = $("#portfolio-import");
+  let backup = null;
+  importForm.elements.file.addEventListener("change", async event => {
+    const [file] = event.target.files;
+    const output = importForm.querySelector("output");
+    const button = importForm.querySelector("button");
+    backup = null;
+    button.disabled = true;
+    output.textContent = "";
+    if (!file) return;
+    // Browsers store about 5 MB per site, so a larger copy could not be kept.
+    if (file.size > 5e6) { output.textContent = "No se puede importar: el archivo supera 5 MB."; return; }
+    try {
+      const candidate = paper.parseBackup(await file.text());
+      if (event.target.files[0] !== file) return;
+      backup = candidate;
+      const count = (items, one, many) => `${items.length} ${items.length === 1 ? one : many}`;
+      output.textContent = `Copia válida, creada el ${time(candidate.createdAt)}: ${money(candidate.cash)} disponibles, ${count(candidate.positions, "posición", "posiciones")}, ${count(candidate.trades, "operación", "operaciones")} y ${count(candidate.decisions, "decisión", "decisiones")}. Aún no se ha cambiado nada.`;
+      button.disabled = false;
+    } catch (error) { output.textContent = error instanceof paper.PortfolioError ? error.message : "No se pudo leer el archivo."; }
+  });
+  importForm.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!backup) return;
+    const output = importForm.querySelector("output");
+    // Saved first: if it does not fit, the current portfolio stays.
+    if (!session.volatile) try { localStorage.setItem(STORAGE_KEY, JSON.stringify(backup)); } catch {
+      output.textContent = "El navegador no pudo guardar la copia. Tu portafolio sigue igual.";
+      return;
+    }
+    session.damaged = null;
+    session.state = backup;
+    backup = null;
+    saveAlerts(alerts.empty());
+    cache.error = null;
+    importForm.reset();
+    importForm.querySelector("button").disabled = true;
+    output.textContent = "Portafolio importado.";
+    renderAll();
+    refreshPortfolio();
+    loadHistories();
+  });
   $("#portfolio-reset").addEventListener("submit", event => {
     event.preventDefault();
     const form = event.currentTarget;

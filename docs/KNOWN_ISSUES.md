@@ -1,7 +1,7 @@
 # Problemas conocidos
 
 - Yahoo limita las peticiones (429), sobre todo desde servidores compartidos. La app lo avisa y mantiene USD.
-- El portafolio vive en un solo navegador: borrar sus datos lo elimina. Usa «Copia de seguridad».
+- El portafolio vive en un solo navegador: borrar sus datos lo elimina. Usa «Copia de seguridad» e «Importar una copia de seguridad». Importar reemplaza; no junta dos portafolios.
 - En mercados que no son Sí/No, el centro muestra la probabilidad del primer resultado.
 - Una resolución en disputa no se señala; el mercado sigue pendiente.
 - Las tarjetas del centro usan cuatro puntos de Gamma. El historial completo está en el Analizador.
