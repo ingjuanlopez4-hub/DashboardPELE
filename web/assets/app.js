@@ -135,54 +135,80 @@ function evaluateWatchedMarket(market) {
   const key = marketKey(market);
   const record = state.alerts.get(key);
   if (!record) return;
-  const current = alertSnapshot(market);
-  const previous = record.snapshot || {};
-  const events = [];
-  if (current.probability !== null && finite(previous.probability) !== null
-      && Math.abs(current.probability - previous.probability) >= 0.03) {
-    events.push({ code: "probability_delta", label: `Precio cambió ${formatChange(current.probability - previous.probability)}` });
-  }
-  if (current.activityScore !== null && current.activityScore >= 70 && !(finite(previous.activityScore) >= 70)) {
-    events.push({ code: "activity_pressure", label: `Presión de actividad ${current.activityScore}/100` });
-  }
-  if (current.spread !== null && current.spread >= 0.05 && !(finite(previous.spread) >= 0.05)) {
-    events.push({ code: "wide_spread", label: `Spread ${percent.format(current.spread)}` });
-  }
-  const checkedAt = new Date().toISOString();
-  const knownEvents = Array.isArray(record.events) ? record.events : [];
-  for (const event of events) {
-    const fingerprint = `${event.code}:${current.sourceUpdatedAt || checkedAt}`;
-    if (!knownEvents.some(item => item.fingerprint === fingerprint)) knownEvents.unshift({ ...event, fingerprint, at: checkedAt });
-  }
+  const updated = PeleWatch.evaluate(record, alertSnapshot(market), new Date().toISOString());
+  if (updated === record) return;
   state.alerts.set(key, {
-    ...record, id: key, question: market.question, endDate: market.endDate, url: market.url,
-    snapshot: current, checkedAt, events: knownEvents.slice(0, 20)
+    ...updated, id: key, question: market.question, endDate: market.endDate, url: market.url
   });
 }
 
+function createWatch(key, record) {
+  const item = document.querySelector("#watch-template").content.firstElementChild.cloneNode(true);
+  item.dataset.key = key;
+  const form = item.querySelector("form");
+  const feedback = form.querySelector("output");
+  for (const [name, value] of Object.entries(PeleWatch.thresholds(record.rules))) {
+    form.elements.namedItem(name).value = value;
+  }
+  form.addEventListener("input", () => { feedback.textContent = ""; });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const rules = Object.fromEntries([...new FormData(form)].map(([name, value]) => [name, Number(value)]));
+    state.alerts.get(key).rules = PeleWatch.thresholds(rules);
+    feedback.textContent = persistAlerts() ? "Umbrales guardados." : "Aplicados solo en esta sesión.";
+  });
+  item.querySelector(".stop-watch").addEventListener("click", () => {
+    state.alerts.delete(key);
+    persistAlerts();
+    render();
+    document.querySelector("#alert-layer > summary").focus();
+  });
+  return item;
+}
+
+function renderWatches() {
+  const desk = document.querySelector("#alert-events");
+  const loaded = new Set(state.markets.map(marketKey));
+  document.querySelector("#watch-empty").hidden = state.alerts.size > 0;
+  const items = new Map();
+  for (const item of [...desk.children]) {
+    if (!state.alerts.has(item.dataset.key)) item.remove();
+    else items.set(item.dataset.key, item);
+  }
+  // Keep open panels, focus and unsaved inputs intact during background updates.
+  for (const [key, record] of state.alerts) {
+    const item = items.get(key) || createWatch(key, record);
+    if (!item.isConnected) desk.append(item);
+    const events = Array.isArray(record.events) ? record.events.slice(0, 20) : [];
+    const checked = safeDate(record.checkedAt);
+    const status = state.dataState === "loading" ? "Cargando" : !loaded.has(key)
+      ? "Fuera de la muestra · vigilancia en pausa" : state.dataState === "partial" ? "Datos parciales" : "En la muestra";
+    item.querySelector("strong").textContent = record.question || "Mercado guardado";
+    item.querySelector("small").textContent = status + (checked ? " · Última revisión " + checked.toLocaleString("es-ES") : " · Pendiente de revisión");
+    item.querySelector("b").textContent = events.length ? "Último evento · " + events[0].label : "Sin eventos registrados";
+    item.querySelector("h4").textContent = "Historial (" + events.length + ")";
+    item.querySelector("ol").replaceChildren(...events.map(event => {
+      const row = document.createElement("li");
+      row.textContent = (safeDate(event.at)?.toLocaleString("es-ES") || "Sin fecha") + " · " + event.label;
+      return row;
+    }));
+  }
+}
+
 function persistAlerts() {
+  const warning = document.querySelector("#watch-warning");
   try {
     localStorage.setItem("pele-alerts-v2", JSON.stringify([...state.alerts.values()]));
     localStorage.removeItem("pele-alerts");
-  } catch {}
+    warning.hidden = true;
+  } catch { warning.hidden = false; }
   elements.alertCount.textContent = state.alerts.size;
   elements.alertDeskCount.textContent = state.alerts.size
     ? `${state.alerts.size} ${state.alerts.size === 1 ? "mercado vigilado" : "mercados vigilados"}`
     : "Sin mercados vigilados";
   elements.alertLayerCount.textContent = `${state.alerts.size} ${state.alerts.size === 1 ? "mercado vigilado" : "mercados vigilados"}`;
-  const eventDesk = document.querySelector("#alert-events");
-  const events = [...state.alerts.values()].map(record => {
-    const latest = Array.isArray(record.events) ? record.events[0] : null;
-    const item = document.createElement("span");
-    item.dataset.triggered = String(Boolean(latest));
-    const question = record.question || "Mercado guardado";
-    const checked = safeDate(record.checkedAt);
-    item.textContent = `${latest ? "Evento" : "Vigilando"}: ${question.slice(0, 48)}${question.length > 48 ? "…" : ""}${latest ? ` · ${latest.label}` : checked ? ` · revisado ${checked.toLocaleString("es-ES")}` : " · pendiente de primera revisión"}`;
-    return item;
-  });
-  const empty = document.createElement("span");
-  empty.textContent = state.alerts.size ? "Esperando la siguiente evaluación de mercado." : "Sin eventos evaluados.";
-  eventDesk.replaceChildren(...(events.length ? events : [empty]));
+  renderWatches();
+  return warning.hidden;
 }
 
 function updateKpis() {
@@ -715,13 +741,14 @@ async function loadMarkets({ reset = false, refresh = false } = {}) {
     payload.markets.forEach(market => {
       if (!market.intelligence || market.intelligence.source !== "gamma") throw new Error("Invalid intelligence response");
       if (!market.signalDossier || !["attention", "monitoring", "insufficient_data"].includes(market.signalDossier.status)) throw new Error("Invalid signal dossier response");
-      evaluateWatchedMarket(market);
       markets.set(marketKey(market), market);
     });
+    const nextOffset = Number(payload.nextOffset);
+    if (payload.hasMore === true && (!Number.isSafeInteger(nextOffset) || nextOffset < 0 || (!refresh && markets.size === previousSize))) throw new Error("Invalid pagination response");
     state.markets = [...markets.values()];
     state.hasMore = payload.hasMore === true;
-    state.nextOffset = Number(payload.nextOffset);
-    if (state.hasMore && (!Number.isSafeInteger(state.nextOffset) || state.nextOffset < 0 || (!refresh && markets.size === previousSize))) throw new Error("Invalid pagination response");
+    state.nextOffset = nextOffset;
+    payload.markets.forEach(evaluateWatchedMarket);
     const dataTime = safeDate(payload.dataAsOf);
     setDataStatus("live", dataTime
       ? `Gamma · ${dataTime.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC`

@@ -261,10 +261,20 @@ h2 { max-width: 900px; margin: 0; font: 400 clamp(2.6rem, 5.5vw, 5rem)/.92 var(-
 .alert-desk .panel-label small { color: #e4d5e8; }
 .alert-desk > strong { margin: auto 0 1rem; font: 400 clamp(2rem, 4vw, 3.5rem)/.95 var(--display); text-transform: uppercase; }
 .alert-desk > p { max-width: 70ch; color: #e4d5e8; }
-.alert-events { display: grid; gap: .4rem; }
-.alert-events span, .alert-rules span { padding: .45rem; border: 1px solid #a989b1; font: 400 .6rem/1.3 var(--data); }
-.alert-events span[data-triggered="true"] { color: var(--ink); background: var(--signal); border-color: var(--signal); }
-.alert-rules { margin-top: 1rem; display: flex; flex-wrap: wrap; gap: .4rem; }
+.alert-events { display: grid; gap: .75rem; grid-template-columns: minmax(0, 1fr); }
+.watch { padding: 0 1rem 1rem; background: var(--paper-light); color: var(--ink); overflow-wrap: anywhere; }
+.watch summary { cursor: pointer; padding-top: 1rem; }
+.watch small, .watch b { display: block; margin-top: .45rem; font: 500 .8rem/1.5 var(--data); color: var(--muted); }
+.watch b { color: var(--high); }
+.watch form { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-top: 1rem; border-top: var(--line); }
+.watch form p, .watch output { flex-basis: 100%; margin-bottom: 0; }
+.watch label { flex: 1 1 9rem; min-width: 0; font-weight: 700; }
+.watch input, .watch button { min-height: 44px; padding: .6rem; border: 1px solid var(--carbon); color: var(--ink); background: transparent; }
+.watch input { display: block; width: 100%; margin-top: .35rem; }
+.watch button[type=submit] { background: var(--ink); color: var(--paper-light); }
+.watch ol { padding-left: 1.5rem; font: .82rem/1.6 var(--data); }
+.watch li { padding: .4rem 0; border-bottom: var(--line); }
+
 .asset-lab { padding: clamp(1.4rem, 3vw, 3rem); color: var(--ink); background: var(--paper-light); }
 .asset-lab > header { display: flex; align-items: end; justify-content: space-between; gap: 2rem; }
 .asset-lab h3 { margin: 0; font: 400 clamp(2.2rem, 4vw, 4rem)/.95 var(--display); text-transform: uppercase; }

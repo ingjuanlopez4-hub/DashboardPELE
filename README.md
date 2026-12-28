@@ -111,6 +111,12 @@ credentials or running the trading loop in Vercel.
 It also exposes `/api/projection` for credential-free Yahoo Finance history/current
 prices and TypeScript GBM distributions, refreshed by the browser every five minutes.
 
+Use **Vigilar cambios** on a card and open **Vigilancia** to configure each market.
+Default triggers are a price move of at least 3 percentage points between readings,
+activity crossing 70/100 or spread crossing 5% from below. The last 20 events per
+market stay in browser storage. Checks run on fetched markets only, including
+five-minute refreshes while visible. Removing a watch clears its history.
+
 ```bash
 # Production-equivalent local preview (requires the Vercel CLI)
 vercel dev

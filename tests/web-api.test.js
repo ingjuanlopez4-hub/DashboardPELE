@@ -376,3 +376,40 @@ test("local web server dispatches API routes instead of returning static 404s", 
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+const watch = require("../web/assets/watch");
+
+test("watch settings preserve legacy defaults and validate each threshold", () => {
+  assert.deepEqual(watch.thresholds(), { price: 3, activity: 70, spread: 5 });
+  assert.deepEqual(watch.thresholds({ price: 0, activity: 101, spread: 2 }), { price: 3, activity: 70, spread: 2 });
+});
+
+test("watch compares consecutive prices and only fires on upward activity and spread crossings", () => {
+  const record = { snapshot: { probability: 0.3, activityScore: 69, spread: 0.04 } };
+  const current = { probability: 0.27, activityScore: 70, spread: 0.05 };
+  const first = watch.evaluate(record, current, "t1");
+  assert.deepEqual(first.events.map(event => event.code), ["wide_spread", "activity_pressure", "probability_delta"]);
+  assert.deepEqual(watch.evaluate(first, current, "t2").events, first.events);
+  const custom = watch.evaluate({ ...record, rules: { price: 4, activity: 71, spread: 6 } }, current, "t1");
+  assert.deepEqual(custom.events, []);
+});
+
+test("watch skips missing comparisons and ignores older observations", () => {
+  const current = { probability: 0.7, spread: 0.1, activityScore: 90, sourceUpdatedAt: "2026-01-02" };
+  const first = watch.evaluate({ id: "legacy" }, current, "t1");
+  assert.deepEqual(first.events, []);
+  assert.equal(watch.evaluate(first, { probability: 0.1, sourceUpdatedAt: "2026-01-01" }, "t2"), first);
+  const missing = watch.evaluate(first, { probability: null, spread: null, activityScore: null }, "t3");
+  assert.deepEqual(watch.evaluate(missing, current, "t4").events, []);
+});
+
+test("watch caps history and deduplicates events for the same source reading", () => {
+  const events = Array.from({ length: 20 }, (_, i) => ({ fingerprint: String(i) }));
+  const record = { snapshot: { probability: 0.1 }, events };
+  const current = { probability: 0.3, sourceUpdatedAt: "2026-01-01" };
+  const updated = watch.evaluate(record, current, "t1");
+  assert.equal(updated.events.length, 20);
+  assert.equal(updated.events.at(-1).fingerprint, "18");
+  assert.equal(events[0].fingerprint, "0");
+  assert.deepEqual(watch.evaluate({ ...updated, snapshot: record.snapshot }, current, "t2").events, updated.events);
+});
