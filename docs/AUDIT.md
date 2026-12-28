@@ -57,3 +57,4 @@ Base: `1b570c0`. Estado: C = corregido y probado, A = abierto.
 | A-41 | P2 | Un activo sin moneda publicada se mostraba en dólares | C |
 | A-43 | P1 | El bot sumaba cada compra a la exposición de todos los mercados, y algunas órdenes fallidas seguían contando | C |
 | A-42 | P2 | El motivo de una venta rechazada desaparecía al instante | C |
+| A-44 | P1 | Diez pruebas dejaban bases de datos abiertas y a veces la suite no terminaba, también en CI | C |

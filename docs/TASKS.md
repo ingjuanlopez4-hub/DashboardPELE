@@ -41,4 +41,5 @@
 | T-44 | P1 | Vender una posición en partes es una sola pérdida seguida | T-11 | VERIFIED | Casos calculados a mano | `portfolio.test.js` |
 | T-45 | P1 | Exposición del bot por mercado, sin órdenes fallidas | T-32 | VERIFIED | Caso calculado a mano | `test_bot_decisions.py` |
 | T-46 | P3 | Pruebas de carga | T-10 | VERIFIED | 20 000 operaciones en menos de 2 s; 300 libros simultáneos | `load.test.js` |
+| T-47 | P1 | La suite de Python siempre termina | T-07 | VERIFIED | Ninguna conexión abierta entre pruebas | `conftest.py`; bloqueo reproducido antes del arreglo |
 | T-30 | P4 | Copiloto con OpenAI | clave | BLOCKED | Cita fuentes; PELE funciona sin él | — |

@@ -15,6 +15,26 @@ from src.risk.circuit_breakers import CircuitBreakerManager
 from src.execution.order_lifecycle import OrderLifecycleManager
 
 
+@pytest_asyncio.fixture(autouse=True)
+async def close_databases(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[None, None]:
+    """Close what a test leaves open, also when it fails.
+
+    Each aiosqlite connection has a thread that keeps Python alive: a forgotten
+    one hung the whole run after its last test had passed.
+    """
+    opened: list[aiosqlite.Connection] = []
+    original = aiosqlite.Connection.__init__
+
+    def remember(self: aiosqlite.Connection, *args: Any, **options: Any) -> None:
+        original(self, *args, **options)
+        opened.append(self)
+
+    monkeypatch.setattr(aiosqlite.Connection, "__init__", remember)
+    yield
+    for connection in opened:
+        await connection.close()
+
+
 @pytest.fixture(autouse=True)
 def mock_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("POLYMARKET_API_KEY", "test-api-key")

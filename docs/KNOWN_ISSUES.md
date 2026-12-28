@@ -18,4 +18,3 @@
 - La señal externa no distingue qué contrato sube con el activo. Hay que resolverlo antes de conectarla.
 - El bot simulado da por ejecutada toda orden límite y no lleva una cuenta: su saldo es fijo (`PAPER_BALANCE_USDC`).
 - Modo real, no apto para usarse: cada compra cuenta como pérdida diaria, y stop-loss y take-profit no reciben precios.
-- Pytest muestra a veces «Event loop is closed» en un hilo de `aiosqlite`. No hace fallar pruebas y no se ha localizado la causa.

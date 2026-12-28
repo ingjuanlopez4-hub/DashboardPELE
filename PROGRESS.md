@@ -4,7 +4,7 @@
 
 - **Objetivo actual:** que las cifras y decisiones de PELE sean correctas y verificables.
 - **Fase activa:** P0 (integridad financiera) cerrada en simulación, incluido el bot. Quedan fallos del modo real, que no se usa. Fases 4 y 11 hechas.
-- **Última tarea verificada:** T-46, pruebas de carga. En esta sesión también T-39 a T-45: once fallos del portafolio simulado y uno del bot (`docs/AUDIT.md`, tercera revisión).
+- **Última tarea verificada:** T-47, la suite de Python ya no se queda colgada al terminar. En esta sesión también T-39 a T-46: fallos del portafolio simulado y del bot, y pruebas de carga (`docs/AUDIT.md`, tercera revisión).
 - **Archivos modificados:** `git diff --stat 88e4da0..HEAD`.
 
 ## Pruebas (2026-12-28)
