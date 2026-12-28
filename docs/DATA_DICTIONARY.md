@@ -33,3 +33,5 @@
 | `bids`, `asks` | Hasta 20 niveles, del mejor al peor |
 
 `settlements` guarda el pago final de cada contrato. Una reproducción usa una sola serie: los libros si hay al menos 30, y si no los precios.
+
+`model_evaluations` guarda cada comparación de modelos y `model_champions` cada cambio del modelo de referencia, con su evidencia. Solo se añaden filas.

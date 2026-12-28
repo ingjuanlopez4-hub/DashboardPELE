@@ -2,7 +2,7 @@
 
 1. Lee `AGENTS.md`, `PROGRESS.md` y `docs/TASKS.md`.
 2. Ejecuta las tres suites de `docs/TESTING.md`.
-3. Continúa con T-21 o la siguiente tarea sin bloqueo.
+3. Continúa con la «Próxima tarea» de `PROGRESS.md`.
 
 La persona responsable debe decidir:
 

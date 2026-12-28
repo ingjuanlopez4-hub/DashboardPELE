@@ -17,9 +17,26 @@ Base: `1b570c0`. Estado: C = corregido y probado, A = abierto.
 | A-11 | P1 | `eth-typing` sin fijar rompe instalaciones y Docker | C |
 | A-12 | P1 | Los mercados v2 publican otro campo de resolución y pagos intermedios | C |
 | A-13 | P1 | Gamma ya no envía `category`; se deducía por palabras clave | C |
-| A-14 | P1 | Sin historial propio de precios ni libros (resuelto en T-21) | A |
+| A-14 | P1 | Sin historial propio de precios ni libros (resuelto en T-21) | C |
 | A-15 | P1 | Portafolio solo en el navegador, sin cuentas | A |
 | A-16 | P1 | No existe ningún modelo de probabilidad validado | A |
-| A-17 | P2 | Backtest por mercados en serie, no como cartera simultánea | A |
-| A-18 | P2 | La volatilidad derivada del spread es arbitraria | A |
+| A-17 | P2 | Backtest por mercados en serie, no como cartera simultánea | C |
+| A-18 | P2 | La volatilidad derivada del spread es arbitraria | C |
 | A-19 | P2 | Dos proyectos de Vercel publican la misma rama | A |
+
+## Segunda revisión: el bot (2026-12-28)
+
+| ID | Prioridad | Hallazgo | Estado |
+|---|---|---|---|
+| A-20 | P0 | La ventaja se medía contra 0,5 y sin signo: nunca apostaba en contra | C |
+| A-21 | P0 | Las fuentes sin opinión arrastraban la probabilidad hacia 0,5 | C |
+| A-22 | P0 | `BUY_NO` compraba el mismo contrato al precio del Sí | C |
+| A-23 | P0 | FinBERT analizaba titulares inventados | C |
+| A-24 | P0 | Un libro sin eventos votaba a la baja con confianza máxima, y el ruido de Monte Carlo también votaba | C |
+| A-25 | P0 | Kelly del backtest usaba la probabilidad de que el precio subiera | C |
+| A-26 | P0 | La fracción del saldo se enviaba como número de contratos | C |
+| A-27 | P0 | La orden maker cambiaba el precio límite: vender 100 contratos pedía 0,5 USDC en total | C |
+| A-28 | P1 | Comisión con exponente 2; los 100 mercados más activos publican 1 | C |
+| A-29 | P1 | Kelly y ventaja del bot usaban el punto medio, sin spread ni comisión | C |
+| A-30 | P1 | En modo real, cada compra cuenta como pérdida diaria | A |
+| A-31 | P1 | En modo real, stop-loss y take-profit no reciben precios | A |

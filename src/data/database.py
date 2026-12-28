@@ -128,7 +128,7 @@ class MarketInfo:
             volume_num=Decimal(str(raw_volume)),
             liquidity_num=Decimal(str(raw_liquidity)),
             tick_size=Decimal(str(raw_tick_size)),
-            neg_risk=bool(data.get("neg_risk", False)),
+            neg_risk=bool(data.get("negRisk", data.get("neg_risk", False))),
             end_date=str(raw_end_date),
             active=bool(data.get("active", True)),
             closed=bool(data.get("closed", False)),
@@ -368,6 +368,27 @@ CREATE_HISTORY_INDEXES = [
     """,
 ]
 
+# Both tables only grow: an evaluation or a change of champion is never edited.
+CREATE_MODEL_EVALUATIONS_TABLE = """
+CREATE TABLE IF NOT EXISTS model_evaluations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    models_version TEXT NOT NULL,
+    evaluated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    report TEXT NOT NULL
+)
+"""
+
+CREATE_MODEL_CHAMPIONS_TABLE = """
+CREATE TABLE IF NOT EXISTS model_champions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    model TEXT NOT NULL,
+    models_version TEXT NOT NULL,
+    evaluation_id INTEGER REFERENCES model_evaluations(id),
+    reason TEXT NOT NULL,
+    since TEXT NOT NULL DEFAULT (datetime('now'))
+)
+"""
+
 ALL_CREATE_TABLES = [
     CREATE_MARKETS_TABLE,
     CREATE_TOKENS_TABLE,
@@ -379,6 +400,8 @@ ALL_CREATE_TABLES = [
     CREATE_CIRCUIT_BREAKER_TABLE,
     CREATE_STRATEGY_CONFIG_TABLE,
     CREATE_SETTLEMENTS_TABLE,
+    CREATE_MODEL_EVALUATIONS_TABLE,
+    CREATE_MODEL_CHAMPIONS_TABLE,
 ]
 
 
@@ -606,6 +629,29 @@ class PolymarketDatabase:
         cursor = await self._conn.execute("SELECT payout, settled_at FROM settlements WHERE token_id = ?", (token_id,))
         row = await cursor.fetchone()
         return (Decimal(row["payout"]), str(row["settled_at"])) if row else None
+
+    async def insert_model_evaluation(self, version: str, report: dict[str, Any]) -> int:
+        cursor = await self._conn.execute(
+            "INSERT INTO model_evaluations (models_version, report) VALUES (?, ?)", (version, json.dumps(report)),
+        )
+        await self._conn.commit()
+        return int(cursor.lastrowid)
+
+    async def latest_model_evaluation(self) -> Optional[dict[str, Any]]:
+        cursor = await self._conn.execute("SELECT * FROM model_evaluations ORDER BY id DESC LIMIT 1")
+        row = await cursor.fetchone()
+        return {**dict(row), "report": json.loads(row["report"])} if row else None
+
+    async def insert_champion(self, model: str, version: str, reason: str, evaluation_id: Optional[int]) -> None:
+        await self._execute_with_commit(
+            "INSERT INTO model_champions (model, models_version, reason, evaluation_id) VALUES (?, ?, ?, ?)",
+            (model, version, reason, evaluation_id),
+        )
+
+    async def champions(self) -> list[dict[str, Any]]:
+        """Every champion so far, the current one first."""
+        cursor = await self._conn.execute("SELECT * FROM model_champions ORDER BY id DESC")
+        return [dict(row) for row in await cursor.fetchall()]
 
     async def history_coverage(self) -> list[dict[str, Any]]:
         """Points, span and settlement for every token and source."""

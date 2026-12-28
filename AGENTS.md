@@ -22,6 +22,7 @@ Lee `PROGRESS.md` y `docs/TASKS.md` antes de empezar. `PELE_MASTER_PROMPT.md` co
 | `web/assets/desk.js` | Las tres pantallas |
 | `serverless/`, `api/` | Clientes de Gamma, CLOB y Yahoo |
 | `src/analytics/statistics.py` | Estadística común de los backtests |
+| `src/analytics/calibration.py`, `scripts/history.py` | Modelos frente al precio, Champion/Challenger e historial |
 | `src/whitepaper/`, `whitepaper.py` | Backtest e informes |
 | `src/live/`, `ejecucion.py` | Bot; simulado por defecto |
 

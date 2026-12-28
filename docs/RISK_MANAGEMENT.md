@@ -15,4 +15,4 @@ Valores experimentales para simulación. No están validados.
 
 Una orden límite pendiente reserva su capital, pero no vuelve a comprobar los límites al ejecutarse.
 
-Los límites del bot son otros: `src/config/live_settings.py`.
+Los límites del bot son otros: `src/config/live_settings.py`. En simulación calcula el tamaño sobre `PAPER_BALANCE_USDC` (10 000 por defecto) y no lee ninguna billetera.

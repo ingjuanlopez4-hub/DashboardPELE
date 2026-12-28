@@ -21,8 +21,11 @@
 | T-20 | P1 | PostgreSQL y cuentas | proveedor | BLOCKED | Migraciones y aislamiento por usuario | — |
 | T-21 | P1 | Historial de precios y libros | disco | VERIFIED | Serie con hora de la fuente | `test_history.py`, `web-api.test.js`, `flow.e2e.js`; descarga real de 80 mercados |
 | T-22 | P1 | Backtest de cartera simultánea | T-21 | VERIFIED | Capital compartido entre mercados | `test_portfolio_backtest.py`; reproducción de 80 mercados reales |
-| T-23 | P2 | Referencias simples y calibración | T-21 | TODO | Comparación fuera de muestra | — |
-| T-24 | P2 | Champion/Challenger | T-23 | TODO | Cambio solo con evidencia | — |
+| T-23 | P2 | Referencias simples y calibración | T-21 | VERIFIED | Comparación fuera de muestra | `test_calibration.py`; 1 492 mercados reales |
+| T-24 | P2 | Champion/Challenger | T-23 | VERIFIED | Cambio solo con evidencia | `test_calibration.py`; rechazo con datos reales |
 | T-25 | P2 | Alertas por valor esperado y riesgo | T-20 | TODO | Sin duplicados | — |
 | T-26 | P2 | Comparación y correlación de activos | — | TODO | Fechas y monedas alineadas | — |
+| T-31 | P0 | Señal del bot: ventaja contra el precio, sin titulares inventados ni votos de ruido | — | VERIFIED | Casos calculados a mano; se abstiene sin información | `test_bot_decisions.py` |
+| T-32 | P0 | Órdenes del bot: contrato, tamaño y precio límite | T-31 | VERIFIED | Compra el contrato contrario al apostar en contra | `test_bot_decisions.py` |
+| T-33 | P0 | Kelly del backtest con la probabilidad del contrato | T-22 | VERIFIED | Casos calculados a mano | `test_backtest_statistics.py`; 80 mercados reales |
 | T-30 | P4 | Copiloto con OpenAI | clave | BLOCKED | Cita fuentes; PELE funciona sin él | — |

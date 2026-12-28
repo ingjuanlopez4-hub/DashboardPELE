@@ -5,16 +5,16 @@
 | 0 Auditoría | Hecha | — |
 | 1 Motor financiero | Hecha | — |
 | 2 Datos | Parcial | Base de datos compartida y clasificación de origen en todas las tablas |
-| 3 Motor cuantitativo | Parcial | Modelos de referencia; hoy solo Monte Carlo sin ventaja |
-| 4 Validación | Parcial | Métodos listos; faltan datos históricos reales |
+| 3 Motor cuantitativo | Parcial | Un modelo que supere al precio; ninguno de los probados lo hace |
+| 4 Validación | Hecha con precios reales | Libros históricos: se graban desde ahora |
 | 5 Paper trading | Hecha en el navegador | Cuentas y sincronización |
 | 6 Riesgo | Hecha en simulación | Correlación entre eventos |
 | 7 Motor de decisión | Hecha | Señal independiente validada |
 | 8 Interfaz | Hecha | Sincronizar `DESIGN.md` |
 | 9 Activos | Parcial | Comparación, correlación, dividendos |
 | 10 Copiloto | Bloqueada | Clave de OpenAI |
-| 11 Aprendizaje | Parcial | Diario y Brier listos; falta Champion/Challenger |
+| 11 Aprendizaje | Hecha | Repetir `evaluate` cuando haya más datos |
 | 12 Alertas | Parcial | Solo precio, actividad y spread |
 | 13 Producción | Parcial | Registro central, límites de uso |
 | 14 Calidad | Parcial | Carga y pruebas de contrato periódicas |
-| 15 MVP | No cumplido | T-20 a T-23 |
+| 15 MVP | No cumplido | T-20 |

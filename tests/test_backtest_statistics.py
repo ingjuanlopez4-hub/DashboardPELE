@@ -206,3 +206,40 @@ def test_volatility_is_measured_on_log_odds() -> None:
     returns = [step, -step] * 5 + [step]
     expected = min(float(np.std(returns)) * (365 * 24) ** 0.5, 5.0)
     assert float(MonteCarloSimulator._estimate_volatility(prices)) == pytest.approx(expected)
+
+
+# ── One probability for the side, the edge and the size ─────────────────
+
+def believe(price: str, first: str, bid_depth: str = "0", ask_depth: str = "0"):
+    runner = StrategyBacktestRunner(db=None, params={"min_edge": D("0.01")})
+    book = OrderBookSnapshot(
+        market_id="m", token_id="yes", mid_price=D(price), bid_depth_5=D(bid_depth), ask_depth_5=D(ask_depth),
+    )
+    return runner, runner._generate_signal(D(price), D(first), market(), snapshot=book, include_sentiment=False)
+
+
+@pytest.mark.parametrize("price,first,side,probability", [
+    # (0.40 * price + 0.30 * first) / 0.70: the book has no opinion, reversion believes in the first price.
+    ("0.05", "0.12", "BUY_YES", "0.08"), ("0.90", "0.76", "BUY_NO", "0.84"),
+])
+def test_the_probability_is_that_of_the_contract_not_of_the_next_move(price, first, side, probability) -> None:
+    _, signal = believe(price, first)
+    assert signal["side"] == side
+    assert signal["probability"] == D(probability)
+    assert signal["ev"] == D(probability) - D(price)
+
+
+def test_a_cheap_contract_without_opinion_is_not_bought() -> None:
+    # It used to be sized as if it paid out half of the times.
+    assert believe("0.05", "0.05")[1] is None
+    runner, signal = believe("0.05", "0.12")
+    # Kelly: (0.08 - 0.05 - 0.05 * 0.05 * 0.95) / (1 - 0.052375) / 4 = 0.73 % of the balance.
+    trade = runner._execute_trade(market(), signal, D("10000"), D("0.05"), D("0.01"))
+    assert trade.usdc_amount == D("72.88")
+
+
+def test_the_book_moves_the_probability_from_the_price() -> None:
+    _, signal = believe("0.20", "0.20", bid_depth="90", ask_depth="10")
+    # Imbalance 0.8 adds 0.12 to one component of weight 0.40 out of 0.70.
+    assert signal["side"] == "BUY_YES"
+    assert float(signal["probability"]) == pytest.approx(0.20 + 0.12 * 0.4 / 0.7)

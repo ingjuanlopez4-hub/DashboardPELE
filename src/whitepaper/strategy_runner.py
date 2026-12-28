@@ -7,7 +7,7 @@ Signal generation:
   1. Wick-Fishing: detects order book manipulation patterns (large bids/asks
      that suddenly disappear, creating price wicks).
   2. FinBERT: real sentiment analysis from news articles (fetched per market).
-  3. Monte Carlo: simulates 10,000 price trajectories to compute EV.
+  3. Reversion: believes in the first price known; Monte Carlo gives its dispersion.
 
 All monetary and probability values use Decimal.
 """
@@ -633,22 +633,18 @@ class StrategyBacktestRunner:
         snapshot: Optional[OrderBookSnapshot] = None,
         include_sentiment: bool = True,
     ) -> Optional[dict[str, Any]]:
-        """Generate a trading signal using the three strategy components.
+        """Combine what each component believes the contract is worth.
 
-        The sentiment weight is dynamically adjusted by the confidence of the
-        sentiment signal. When sentiment confidence is low (no news, neutral),
-        its effective weight drops so it does not bias the decision.
+        Every component gives its probability that YES is paid. One without an
+        opinion agrees with the market price, so it only dilutes the others.
+        The edge is that probability minus the price: the same figure decides
+        the side and sizes the position. Costs are added when sizing.
         Returns None if no signal, or a dict with signal details.
         """
         snap = snapshot or (next(iter(tm.snapshots.values())) if tm.snapshots else None)
 
         wick_signal = self._wick_fishing_signal(snap, current_price)
-        sentiment_signal = self._sentiment_signal(tm) if include_sentiment else {
-            "ev": Decimal("0"),
-            "probability": Decimal("0.5"),
-            "signal": "neutral",
-            "confidence": Decimal("0"),
-        }
+        sentiment_signal = self._sentiment_signal(tm, current_price if include_sentiment else None)
         mc_signal = self._monte_carlo_signal(
             current_price, mid_price, tm, price_history=price_history
         )
@@ -658,26 +654,16 @@ class StrategyBacktestRunner:
         w_mc = self._params["w_montecarlo"]
 
         # Adjust sentiment weight by its confidence — low confidence → low influence
-        sent_confidence = sentiment_signal.get("confidence", Decimal("0.5"))
-        w_sent_effective = w_sent * sent_confidence
-        w_wick_effective = w_wick
-        w_mc_effective = w_mc
-
-        combined_ev = (
-            w_wick_effective * Decimal(str(wick_signal.get("ev", 0)))
-            + w_sent_effective * Decimal(str(sentiment_signal.get("ev", 0)))
-            + w_mc_effective * Decimal(str(mc_signal.get("ev", 0)))
-        )
-
-        total_w = w_wick_effective + w_sent_effective + w_mc_effective
-        if total_w > 0:
-            combined_ev /= total_w
-
+        w_sent_effective = w_sent * sentiment_signal["confidence"]
+        total_w = w_wick + w_sent_effective + w_mc
+        if total_w <= 0:
+            return None
         combined_prob = (
-            w_wick_effective * Decimal(str(wick_signal.get("probability", 0.5)))
-            + w_sent_effective * Decimal(str(sentiment_signal.get("probability", 0.5)))
-            + w_mc_effective * Decimal(str(mc_signal.get("probability", 0.5)))
-        ) / total_w if total_w > 0 else Decimal("0.5")
+            w_wick * wick_signal["probability"]
+            + w_sent_effective * sentiment_signal["probability"]
+            + w_mc * mc_signal["probability"]
+        ) / total_w
+        combined_ev = combined_prob - current_price
 
         if abs(combined_ev) < self._params["min_edge"]:
             return None
@@ -688,7 +674,7 @@ class StrategyBacktestRunner:
             "side": side,
             "ev": combined_ev,
             "probability": combined_prob,
-            "win_rate": abs(float(combined_ev)) * 100,
+            "win_rate": float(combined_prob if combined_ev > 0 else 1 - combined_prob) * 100,
             "signal_source": "combined",
             "wick_details": wick_signal,
             "sentiment_details": sentiment_signal,
@@ -704,47 +690,40 @@ class StrategyBacktestRunner:
         suddenly disappears, creating a sharp price movement. We detect
         this by looking for large imbalance between bid and ask depth.
         """
+        neutral = {"ev": Decimal("0"), "probability": current_price, "signal": "none"}
         if snap is None:
-            return {"ev": 0.0, "probability": 0.5, "signal": "none"}
-
-        bid_depth = float(snap.bid_depth_5)
-        ask_depth = float(snap.ask_depth_5)
+            return neutral
+        bid_depth, ask_depth = snap.bid_depth_5, snap.ask_depth_5
         total_depth = bid_depth + ask_depth
-
-        if total_depth < 0.01:
-            return {"ev": 0.0, "probability": 0.5, "signal": "none"}
+        if total_depth < Decimal("0.01"):
+            return neutral
 
         imbalance = (bid_depth - ask_depth) / total_depth
-        threshold = 0.3
+        if abs(imbalance) <= Decimal("0.3"):
+            return neutral
+        # ASSUMED: a book with one side only moves the probability 15 points.
+        probability = min(max(current_price + imbalance * Decimal("0.15"), Decimal("0.001")), Decimal("0.999"))
+        return {
+            "ev": probability - current_price,
+            "probability": probability,
+            "signal": "wick_bullish" if imbalance > 0 else "wick_bearish",
+            "imbalance": round(float(imbalance), 4),
+        }
 
-        if abs(imbalance) > threshold:
-            ev = imbalance * 0.5
-            # Probability of YES: below one half when the book is bearish.
-            prob = 0.5 + imbalance * 0.15
-            direction = "bullish" if imbalance > 0 else "bearish"
-            return {
-                "ev": round(ev, 4),
-                "probability": round(prob, 4),
-                "signal": f"wick_{direction}",
-                "imbalance": round(imbalance, 4),
-            }
-
-        return {"ev": 0.0, "probability": 0.5, "signal": "none"}
-
-    def _sentiment_signal(self, tm: TrackedMarket) -> dict[str, Any]:
+    def _sentiment_signal(self, tm: TrackedMarket, current_price: Optional[Decimal]) -> dict[str, Any]:
         """Compute sentiment signal from pre-fetched FinBERT analysis.
 
         Uses the cached sentiment data obtained during the prefetch phase.
         If no real data is available (no news, low confidence, or analyzer
-        not configured), returns a neutral signal with low confidence so
-        that the sentiment component does not bias the combined decision.
+        not configured), it has no weight in the combined decision. Without a
+        price it is not used: past prices cannot be paired with today's news.
         """
-        data = self._sentiment_cache.get(tm.market.id)
+        data = self._sentiment_cache.get(tm.market.id) if current_price is not None else None
 
         if data is not None:
             implied_prob = data["implied_probability"]
             confidence = data["confidence"]
-            ev = implied_prob - Decimal("0.5")
+            ev = implied_prob - current_price
             direction = "positive" if ev > 0 else "negative" if ev < 0 else "neutral"
 
             logger.debug(
@@ -761,13 +740,12 @@ class StrategyBacktestRunner:
                 "num_articles": data["num_articles"],
             }
 
-        # Neutral signal with low confidence — won't bias the combined signal
         return {
             "ev": Decimal("0"),
             "probability": Decimal("0.5"),
             "signal": "neutral",
             "sentiment_score": Decimal("0.5"),
-            "confidence": Decimal("0.1"),
+            "confidence": Decimal("0"),
             "num_articles": 0,
         }
 
@@ -778,11 +756,11 @@ class StrategyBacktestRunner:
         tm: TrackedMarket,
         price_history: Optional[Sequence[Decimal] | np.ndarray] = None,
     ) -> dict[str, Any]:
-        """Estimate EV by comparing current price to initial fair value.
+        """Belief that the price returns to the first one known.
 
-        When the current simulated price deviates from the initial mid price
-        (fair value), the difference represents a mean-reversion edge.
-        Monte Carlo simulations estimate the probability of reversion.
+        That first price is the probability this component believes in. It is a
+        hypothesis of the strategy, not a validated model. The simulation does
+        not add information: it measures the dispersion of the next price.
         """
         n_simulations = 10000
         history = np.asarray([] if price_history is None else price_history, dtype=float)
@@ -795,26 +773,21 @@ class StrategyBacktestRunner:
             sigma = 0.05
 
         mid = float(current_price)
-        fair = float(initial_mid_price)
 
         rng = np.random.default_rng(self._rng.randrange(2**32))
         # Only the end of the path matters and its logarithm is normal.
         final_prices = mid * np.exp(-0.5 * sigma * sigma + sigma * rng.standard_normal(n_simulations))
         final_prices = np.clip(final_prices, 0.001, 0.999)
 
-        prob_up = float(np.mean(final_prices > mid))
-        expected_price = float(np.mean(final_prices))
-        mc_ev = (fair - expected_price) / fair if fair > 0 else 0
-
-        mc_probability = Decimal(str(round(prob_up, 4)))
-        mc_ev_dec = Decimal(str(round(mc_ev, 4)))
+        probability = min(max(initial_mid_price, Decimal("0.001")), Decimal("0.999"))
 
         return {
-            "ev": mc_ev_dec,
-            "probability": mc_probability,
-            "signal": "up" if mc_ev_dec > 0 else "down",
+            "ev": probability - current_price,
+            "probability": probability,
+            "signal": "up" if probability > current_price else "down",
+            "prob_up": round(float(np.mean(final_prices > mid)), 4),
             "n_simulations": n_simulations,
-            "expected_price": round(expected_price, 4),
+            "expected_price": round(float(np.mean(final_prices)), 4),
             "history_points": len(history),
             "sigma": round(sigma, 6),
         }

@@ -11,6 +11,12 @@ La fórmula, la tasa por mercado y el cobro en USDC se contrastaron con la [docu
 
 Se opera con enteros de una millonésima, no con coma flotante.
 
+El bot y el backtest suponen una tasa de 0,05 y exponente 1. Es la tasa más alta de los 100 mercados más activos el 2026-12-28; el bot no lee la de cada mercado.
+
+## Kelly
+
+`f = (p − c) / (1 − c)`, con `p` = probabilidad de que el contrato pague y `c` = ask más comisión. Se aplica una fracción y un tope. Apostar en contra es comprar el contrato contrario a `1 − bid`.
+
 ## Monte Carlo en log-odds
 
 `dx = σ²(p − ½)dt + σdW` mantiene la media en el precio actual. Mide incertidumbre; no predice el resultado.

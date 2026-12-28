@@ -210,11 +210,11 @@ li {{ margin: 4px 0; }}
 <h3>2.3 Trading Strategy</h3>
 <p>The strategy combines three independent signals:</p>
 <ul>
-    <li><strong>Wick-Fishing Detection:</strong> Analyzes order book imbalance (bid vs ask depth within 5 levels). Large imbalances (&gt;30%) suggest potential manipulation patterns. The signal EV scales with imbalance magnitude.</li>
-    <li><strong>FinBERT Sentiment:</strong> Financial BERT model evaluates news sentiment. Current news is never applied to historical prices, so this signal is neutral in historical replays.</li>
-    <li><strong>Monte Carlo Simulation:</strong> 10,000 price trajectories are simulated using geometric Brownian motion. The proportion of paths ending above current price determines the directional probability.</li>
+    <li><strong>Wick-Fishing Detection:</strong> Analyzes order book imbalance (bid vs ask depth within 5 levels). Large imbalances (&gt;30%) move the probability away from the price, up to 15 points. That size is an assumption.</li>
+    <li><strong>FinBERT Sentiment:</strong> Financial BERT model evaluates news sentiment. Current news is never applied to historical prices, so this signal has no weight in historical replays.</li>
+    <li><strong>Reversion:</strong> Believes in the first known price of the market. This is a hypothesis, not a validated model. Monte Carlo only measures the dispersion of the next price.</li>
 </ul>
-<p><strong>Signal Combination:</strong> <code>combined_ev = 0.40 * wick_ev + 0.30 * sentiment_ev + 0.30 * mc_ev</code></p>
+<p><strong>Signal Combination:</strong> <code>probability = (0.40 * book + 0.30 * confidence * sentiment + 0.30 * reversion) / total weight</code>. A signal without an opinion takes the market price. The edge is that probability minus the price.</p>
 <p><strong>Position Sizing:</strong> Fractional Kelly criterion with default 0.25 fraction, capped at 3% of balance per position. Fees follow <code>shares * rate * p * (1 - p)</code> with an assumed rate of {FEE_RATE} on entry and exit; historical fee schedules are not stored.</p>
 </div>
 

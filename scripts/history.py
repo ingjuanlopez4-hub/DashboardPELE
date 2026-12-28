@@ -4,6 +4,8 @@
   python scripts/history.py record --markets 20 --interval 300
   python scripts/history.py status
   python scripts/history.py backtest
+  python scripts/history.py evaluate
+  python scripts/history.py champion [MODEL | --rollback]
 
 It reads public data only and never places orders.
 """
@@ -48,6 +50,10 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("status", help="Show what is stored")
     replay = commands.add_parser("backtest", help="Replay the stored history, without synthetic prices")
     replay.add_argument("--no-costs", action="store_true", help="Isolate the signal from fees and spread")
+    commands.add_parser("evaluate", help="Compare simple models with the market price, out of sample")
+    champion = commands.add_parser("champion", help="Show or change the reference model")
+    champion.add_argument("model", nargs="?", help="Promote it, only if the last evaluation supports it")
+    champion.add_argument("--rollback", action="store_true", help="Go back to the previous one")
     return parser
 
 
@@ -155,6 +161,75 @@ async def backtest(db: PolymarketDatabase, args: argparse.Namespace) -> int:
     return 0
 
 
+async def evaluate(db: PolymarketDatabase) -> int:
+    """Score every model on markets settled after the ones it learned from."""
+    from src.analytics.calibration import AGES_DAYS, MARKET, MODELS_VERSION, compare_ages, observe, rejection_reason
+
+    by_age: dict[float, list] = {age: [] for age in AGES_DAYS}
+    for token_id in dict.fromkeys(row["token_id"] for row in await db.history_coverage() if row["payout"] is not None):
+        payout, settled_at = await db.get_settlement(token_id)
+        rows = await db.get_token_price_history(token_id)
+        prices = [(row["snapshot_time"], float(row["mid_price"])) for row in rows]
+        for age, observations in by_age.items():
+            if found := observe(rows[0]["market_id"], prices, float(payout), settled_at, age):
+                observations.append(found)
+    report = await asyncio.to_thread(compare_ages, by_age)
+    await db.insert_model_evaluation(MODELS_VERSION, report)
+
+    models: list[str] = []
+    for age, result in report.items():
+        print(f"\n{age} days after the first price: {result['scored']} markets scored of {result['available']}")
+        for name, score in result["models"].items():
+            test = score["versus_market"]
+            if name != MARKET and name not in models:
+                models.append(name)
+            if name == MARKET:
+                detail = "reference"
+            elif test["p_value"] is None:
+                detail = "insufficient data"
+            else:
+                detail = f"gain {test['gain']:+.4f} [{test['ci95'][0]:+.4f}, {test['ci95'][1]:+.4f}], adjusted p {test['adjusted_p_value']:.4f}"
+            print(f"  {name:<13} Brier {score['brier']:.4f}  log loss {score['log_loss']:.4f}  "
+                  f"calibration error {score['calibration_error']:.4f}  {detail}")
+    if not models:
+        print("Insufficient data. Run: python scripts/history.py backfill --markets 0 --resolved 1500")
+        return 1
+    print("\nCan it replace the market price?")
+    for name in models:
+        print(f"  {name:<13} {rejection_reason(report, name) or 'yes, with: champion ' + name}")
+    return 0
+
+
+async def champion(db: PolymarketDatabase, args: argparse.Namespace) -> int:
+    """The market price is the champion until evidence supports another model."""
+    from src.analytics.calibration import MARKET, MODELS_VERSION, rejection_reason
+
+    history = await db.champions()
+    current = history[0]["model"] if history else MARKET
+    if args.rollback:
+        if not history:
+            print("The market price is the first champion: nothing to go back to.")
+            return 1
+        previous = next((row["model"] for row in history[1:] if row["model"] != current), MARKET)
+        await db.insert_champion(previous, MODELS_VERSION, f"rollback from {current}", None)
+        current = previous
+    elif args.model and args.model != current:
+        evaluation = await db.latest_model_evaluation()
+        if args.model == MARKET:
+            await db.insert_champion(MARKET, MODELS_VERSION, f"chosen instead of {current}", None)
+        elif evaluation is None or evaluation["models_version"] != MODELS_VERSION:
+            print("There is no evaluation of these models. Run: python scripts/history.py evaluate")
+            return 1
+        elif reason := rejection_reason(evaluation["report"], args.model):
+            print(f"Rejected: {reason}")
+            return 1
+        else:
+            await db.insert_champion(args.model, MODELS_VERSION, "supported by the evaluation", evaluation["id"])
+        current = args.model
+    print(f"Champion: {current}")
+    return 0
+
+
 async def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.command == "record" else logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -164,6 +239,10 @@ async def main(argv: list[str] | None = None) -> int:
             return await backfill(db, args)
         if args.command == "record":
             return await record(db, args)
+        if args.command == "evaluate":
+            return await evaluate(db)
+        if args.command == "champion":
+            return await champion(db, args)
         return await (status(db) if args.command == "status" else backtest(db, args))
     finally:
         await db.close()
