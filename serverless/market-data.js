@@ -565,7 +565,9 @@ function normalizeMarket(raw) {
     yesIndex,
     fees: normalizeFees(raw),
     resolution: normalizeResolution(raw, prices),
+    // In contracts, not in USDC.
     minimumOrderSize: nonNegativeNumber(raw.orderMinSize),
+    tickSize: nonNegativeNumber(raw.orderPriceMinTickSize),
     clobTokenIds: jsonList(raw.clobTokenIds).map(String),
     negRisk: raw.negRisk === true,
     marketStructure: {

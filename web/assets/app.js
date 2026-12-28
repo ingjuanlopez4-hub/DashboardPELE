@@ -261,8 +261,11 @@ function setDataStatus(status, label) {
 }
 
 function assetMoney(value, currency) {
-  try { return new Intl.NumberFormat("es-ES", { style: "currency", currency: currency || "USD", maximumFractionDigits: 2 }).format(value); }
-  catch { return Number(value).toFixed(2); }
+  // An unpublished currency is said, never assumed to be the dollar.
+  const plain = `${Number(value).toLocaleString("es-ES", { maximumFractionDigits: 2 })} (moneda no publicada)`;
+  if (!currency) return plain;
+  try { return new Intl.NumberFormat("es-ES", { style: "currency", currency, maximumFractionDigits: 2 }).format(value); }
+  catch { return `${Number(value).toLocaleString("es-ES", { maximumFractionDigits: 2 })} ${currency}`; }
 }
 
 async function loadProjection() {
@@ -282,7 +285,7 @@ async function loadProjection() {
     const contentType = response.headers.get("content-type") || "";
     const payload = contentType.includes("application/json") ? await response.json() : null;
     if (!response.ok) throw new Error(payload?.error?.message || `API ${response.status}`);
-    const currency = payload.currency || "USD";
+    const { currency } = payload;
     projectionElements.current.textContent = assetMoney(payload.currentPrice, currency);
     projectionElements.median.textContent = assetMoney(payload.distribution.median, currency);
     projectionElements.gain.textContent = percent.format(payload.probabilities.gain);

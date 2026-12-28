@@ -40,3 +40,19 @@ Base: `1b570c0`. Estado: C = corregido y probado, A = abierto.
 | A-29 | P1 | Kelly y ventaja del bot usaban el punto medio, sin spread ni comisión | C |
 | A-30 | P1 | En modo real, cada compra cuenta como pérdida diaria | A |
 | A-31 | P1 | En modo real, stop-loss y take-profit no reciben precios | A |
+
+## Tercera revisión: el portafolio simulado (2026-12-28)
+
+| ID | Prioridad | Hallazgo | Estado |
+|---|---|---|---|
+| A-32 | P0 | Tras 2 000 valoraciones se borraba el máximo: una caída del 20 % medía 0 % y se levantaba el bloqueo | C |
+| A-33 | P0 | Se podía vender una y otra vez a las mismas 10 órdenes: el patrimonio subía de 954,90 a 999 sin cambiar el precio | C |
+| A-34 | P0 | Una orden límite se ejecutaba contra un libro guardado horas antes si el nuevo no respondía | C |
+| A-35 | P0 | Las órdenes límite se ejecutaban antes de medir la caída de ese momento | C |
+| A-36 | P1 | La orden mínima son 5 contratos, no 5 USDC: se rechazaban compras válidas | C |
+| A-37 | P1 | Un reloj atrasado hacía pasar por reciente cualquier libro | C |
+| A-38 | P1 | «Tu error es menor que el del mercado» no comprobaba si era azar | C |
+| A-39 | P1 | Vender una posición en cinco partes contaba como cinco pérdidas y bloqueaba las compras | C |
+| A-40 | P1 | La salida de una orden límite se calculaba con compras por encima de su precio | C |
+| A-41 | P2 | Un activo sin moneda publicada se mostraba en dólares | C |
+| A-42 | P2 | El motivo de una venta rechazada desaparecía al instante | C |

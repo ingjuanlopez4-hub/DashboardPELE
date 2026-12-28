@@ -18,7 +18,7 @@ function gammaMarket(digit, question, extra = {}) {
     id: digit, conditionId: id(digit), question, slug: `m-${digit}`, category: "Economy",
     description: "Se resuelve Sí si la fuente oficial lo confirma antes del cierre. <img src=x onerror=alert(1)>",
     outcomes: '["Yes","No"]', outcomePrices: '["0.50","0.50"]', clobTokenIds: `["${digit}1","${digit}2"]`,
-    volumeNum: 2e6, volume24hr: 3e5, liquidityNum: 4e5, spread: 0.01, bestBid: 0.49, bestAsk: 0.5,
+    volumeNum: 2e6, volume24hr: 3e5, liquidityNum: 4e5, spread: 0.01, bestBid: 0.49, bestAsk: 0.5, orderMinSize: 5, orderPriceMinTickSize: 0.01,
     oneDayPriceChange: 0.06, oneWeekPriceChange: -0.02, competitive: 0.9, active: true, closed: false, acceptingOrders: true,
     updatedAt: new Date().toISOString(), endDate: inDays(40), feesEnabled: true, feeSchedule: { rate: 0.05, exponent: 1, takerOnly: true },
     events: [{ id: `e${digit}`, slug: `m-${digit}` }], ...extra
@@ -172,6 +172,21 @@ for (const [name, context] of [
       await shot("2-analizador");
       await page.click("#ticket-simulate");
       await page.getByText("Compra simulada registrada").waitFor();
+      // The next simulation no longer counts on the contracts just bought.
+      await page.getByText("ya tomó de estas órdenes").waitFor();
+      await page.selectOption('#ticket [name="type"]', "limit");
+      await page.getByText("Precio límite, de 0,01 en 0,01").waitFor();
+      await page.fill('[name="limit"]', "0.505");
+      assert.equal(await page.locator("#ticket-simulate").isDisabled(), true);
+      await page.fill('[name="limit"]', "0.45");
+      assert.equal(await page.locator("#ticket-simulate").isDisabled(), false);
+      assert.doesNotMatch(await page.locator("#analysis").innerText(), /perdería -/);
+      await noOverflow(page, "limit order");
+      await shot("2b-limite");
+      // One contract is under the minimum of five.
+      await page.fill('#ticket [name="capital"]', "1");
+      await page.getByText("mínimo 5 contratos").first().waitFor();
+      await page.selectOption('#ticket [name="type"]', "market");
 
       await page.click('.views a[href="#portafolio"]');
       await page.locator("#portfolio").getByRole("button", { name: /Vender/ }).waitFor();

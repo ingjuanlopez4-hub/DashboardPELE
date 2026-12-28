@@ -9,6 +9,10 @@
 - La serie de 3 h se publica con horas de retraso.
 - La estrategia del whitepaper agota la cartera con precios reales; ver `BACKTESTING.md`.
 - No hay noticias ni eventos programados. Sin ellas ni señal externa conectada, el bot no genera operaciones.
+- Comprar Sí y vender No usan las mismas órdenes reales. PELE descuenta la liquidez de cada contrato por separado.
+- Si un portafolio antiguo ya perdió su máximo (más de 2 000 valoraciones), no se puede recuperar; se usa al menos el capital inicial.
+- Con cinco pérdidas seguidas y sin posiciones, las compras siguen bloqueadas hasta reiniciar el portafolio.
+- El bot simulado no libera las compras ejecutadas y las suma a todos los mercados: deja de comprar antes de lo que dicen sus límites.
 - La volatilidad del bot supone precios cada hora, aunque lleguen a otro ritmo. Solo afecta a la dispersión informativa de Monte Carlo.
 - El detector de «wick» solo ve niveles con tamaño cero, que el libro en vivo elimina: en la práctica no detecta nada.
 - La señal externa no distingue qué contrato sube con el activo. Hay que resolverlo antes de conectarla.

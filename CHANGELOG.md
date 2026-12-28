@@ -22,6 +22,10 @@
 - El backtest recorría los mercados uno tras otro: el primero podía agotar el saldo y el resultado dependía del orden. Ahora es una sola cartera en el tiempo.
 - La última posición de un mercado resuelto se ignoraba; ahora se cobra a su pago final.
 
+- El portafolio olvidaba su máximo, reutilizaba la misma liquidez y ejecutaba órdenes límite contra libros antiguos.
+- La orden mínima se comparaba en USDC; son contratos.
+- El informe de aprendizaje solo afirma que superas al mercado si la diferencia es significativa.
+
 ### Añadido
 - Historial de precios y libros: `scripts/history.py` y gráfico en el Analizador (`/api/history`).
 - Centro de decisión, Analizador y Portafolio simulado.

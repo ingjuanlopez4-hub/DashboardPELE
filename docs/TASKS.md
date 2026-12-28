@@ -33,4 +33,10 @@
 | T-36 | P2 | Comprobar los contratos de las fuentes | — | VERIFIED | Un cambio falla; una fuente caída se declara | `check-sources.test.js`; 16 comprobaciones reales correctas |
 | T-37 | P1 | Pérdida diaria y stop-loss del bot en modo real (A-30, A-31) | autorización | BLOCKED | Comprobado con órdenes reales | No afecta a la simulación |
 | T-38 | P2 | Importar la copia de seguridad del portafolio | T-10 | VERIFIED | Solo entra si sus operaciones cuadran | `portfolio.test.js`, `flow.e2e.js` |
+| T-39 | P0 | El máximo del patrimonio no se olvida y la caída actual cuenta antes de ejecutar órdenes | T-11 | VERIFIED | Casos calculados a mano | `portfolio.test.js` |
+| T-40 | P0 | La liquidez ya tomada no se vuelve a usar | T-10 | VERIFIED | Vender no aumenta el patrimonio | `portfolio.test.js`, `flow.e2e.js` |
+| T-41 | P0 | Las órdenes límite no se ejecutan contra libros antiguos ni cuentan con compras superiores a su precio | T-10 | VERIFIED | Libro de 60 s como máximo | `portfolio.test.js`, `finance.test.js` |
+| T-42 | P1 | Orden mínima en contratos y precio límite según el tick | T-14 | VERIFIED | Igual que la documentación oficial | `finance.test.js`, `portfolio.test.js`; `check:sources` |
+| T-43 | P1 | «Aciertas más que el mercado» exige significancia, por evento | T-10 | VERIFIED | Intervalo del 95 % | `portfolio.test.js` |
+| T-44 | P1 | Vender una posición en partes es una sola pérdida seguida | T-11 | VERIFIED | Casos calculados a mano | `portfolio.test.js` |
 | T-30 | P4 | Copiloto con OpenAI | clave | BLOCKED | Cita fuentes; PELE funciona sin él | — |

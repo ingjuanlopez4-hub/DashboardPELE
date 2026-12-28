@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const finance = require("../web/assets/finance");
-const { riskChecks, decide, sensitivity, DEFAULT_LIMITS } = require("../web/assets/decision");
+const { bidsAtLimit, riskChecks, decide, sensitivity, DEFAULT_LIMITS } = require("../web/assets/decision");
 
 const NO_FEES = { status: "available", rate: 0, exponent: 1 };
 const FEES = { status: "available", rate: 0.05, exponent: 1 };
@@ -156,9 +156,11 @@ test("sensitivity recomputes execution in each scenario", () => {
 test("blocks orders below the minimum the market accepts", () => {
   const market = { conditionId: "m", category: "Politics", minimumOrderSize: 5 };
   const exposure = { equity: 1000, cash: 1000, committed: 0, byEvent: {}, byCategory: {}, eventKey: () => "e", drawdown: 0, consecutiveLosses: 0 };
-  const check = capital => riskChecks({ capital, market, exposure, limits: DEFAULT_LIMITS }).find(item => item.key === "minimum");
+  const check = shares => riskChecks({ capital: 1, shares, market, exposure, limits: DEFAULT_LIMITS }).find(item => item.key === "minimum");
+  // The exchange counts contracts, not dollars: 1 USDC buys 5 contracts at 0.20.
   assert.equal(check(4.99).passed, false);
   assert.equal(check(5).passed, true);
+  assert.match(check(4.99).text, /5 contratos/);
 });
 
 test("waits when leaving a cheap contract would cost most of the money", () => {
@@ -168,4 +170,25 @@ test("waits when leaving a cheap contract would cost most of the money", () => {
   assert.equal(result.status, "WAIT");
   assert.ok(result.roundTripLoss > 0.5);
   assert.ok(result.unfavorable.some(text => text.startsWith("Vender justo después")));
+});
+
+test("the age of a book is measured with one clock", () => {
+  const book = { ...BOOK, fetchedAt: new Date(NOW + 3600000).toISOString() };
+  assert.equal(evaluate({ book: { ...book, receivedAt: new Date(NOW - 61000).toISOString() } }).missing[0], "stale_book");
+  assert.equal(evaluate({ book: { ...book, receivedAt: new Date(NOW - 5000).toISOString() } }).status, "ANALYZE");
+});
+
+test("the way out counts only the bids that are left", () => {
+  assert.equal(evaluate({ input: { bids: [] } }).status, "WAIT");
+  assert.equal(evaluate({ input: { bids: [] } }).marketProbability, 0.495);
+});
+
+test("a limit order is not credited with bids above its own price", () => {
+  // Bid 0.49 and ask 0.50: when the ask reaches 0.45 the bid will be near 0.44.
+  assert.deepEqual(bidsAtLimit(BOOK, 0.45), [{ price: 0.44, size: 1000 }]);
+  assert.deepEqual(bidsAtLimit(BOOK, 0.6), BOOK.bids);
+  assert.deepEqual(bidsAtLimit(BOOK, 0.005), []);
+  const execution = finance.buy([{ price: 0.45, size: 1e9 }], 20, FEES);
+  assert.ok(evaluate({ input: { execution } }).roundTripLoss < 0);
+  assert.ok(evaluate({ input: { execution, bids: bidsAtLimit(BOOK, 0.45) } }).roundTripLoss > 0.02);
 });

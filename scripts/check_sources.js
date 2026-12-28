@@ -33,6 +33,7 @@ const checkOpen = markets => [
   // The bot and the backtest assume these two values.
   share("Comisión con exponente 1 y tasa hasta 0,05", markets.filter(market => market.fees.status === "available" && market.fees.rate > 0),
     market => market.fees.exponent === 1 && market.fees.rate <= 0.05, 1),
+  share("Orden mínima y tick", markets, market => market.minimumOrderSize > 0 && market.tickSize > 0),
   share("Fecha de actualización", markets, market => Number.isFinite(Date.parse(market.updatedAt)))
 ];
 

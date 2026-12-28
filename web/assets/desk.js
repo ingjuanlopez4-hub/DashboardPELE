@@ -101,13 +101,14 @@
     const { decisions, positions, orders } = session.state;
     const eventNames = Object.fromEntries([...positions, ...orders].map(item => [item.eventId, item.question]));
     saveAlerts(alerts.update(alertState, [
-      ...alerts.valueSignals({ decisions, positions, markets: cache.markets, books: usableBooks(), isOpen: market => PeleMarketMath.classifyLifecycle(market).code === "open" }),
+      ...alerts.valueSignals({ decisions, positions, markets: cache.markets, books: leftBooks(), isOpen: market => PeleMarketMath.classifyLifecycle(market).code === "open" }),
       ...alerts.riskSignals({ risk: paper.exposure(session.state, valuation()), eventNames })
     ], now()));
   }
 
   const feesByToken = () => Object.fromEntries([...cache.markets.values()].flatMap(market => market.clobTokenIds.map(token => [token, market.fees])));
-  const usableBooks = () => Object.fromEntries(Object.entries(cache.books).filter(([, book]) => Date.now() - Date.parse(book.fetchedAt) < 10 * 60000));
+  const usableBooks = () => Object.fromEntries(Object.entries(cache.books).filter(([, book]) => finance.bookAge(book, Date.now()) < 600));
+  const leftBooks = () => Object.fromEntries(Object.entries(usableBooks()).map(([token, book]) => [token, paper.remaining(session.state, book)]));
   const valuation = () => paper.valuation(session.state, usableBooks(), feesByToken());
   const errorText = error => error instanceof paper.PortfolioError ? error.message : "No se pudo completar la operación.";
 
@@ -117,6 +118,8 @@
     if (!response.ok) throw new Error(`API ${response.status}`);
     return response.json();
   }
+
+  const getBook = async token => ({ ...await getJson(`/api/book?token=${token}`), receivedAt: now() });
 
   /* Without a dated rate the amounts stay in USD: no rate is ever assumed. */
   async function setCurrency(currency) {
@@ -165,13 +168,14 @@
       const tokens = [...new Set(live.map(item => item.tokenId))];
       const results = [];
       for (let index = 0; index < tokens.length; index += 6) {
-        results.push(...await Promise.allSettled(tokens.slice(index, index + 6).map(token => getJson(`/api/book?token=${token}`))));
+        results.push(...await Promise.allSettled(tokens.slice(index, index + 6).map(getBook)));
       }
       tokens.forEach((token, index) => {
         if (results[index].status === "fulfilled" && results[index].value.status === "available") cache.books[token] = results[index].value;
       });
       if (results.some(result => result.status === "rejected")) cache.error = "Algunos libros de órdenes no respondieron.";
-      mutate(state => {
+      mutate(saved => {
+        const state = tokens.reduce((next, token) => paper.observe(next, cache.books[token]), saved);
         const blocked = engine.buyingBlock(paper.exposure(state, paper.valuation(state, usableBooks(), feesByToken())));
         const matched = blocked ? state : state.orders.reduce((next, order) => paper.matchOrder(next, order.id, cache.books[order.tokenId], now()), state);
         const value = paper.valuation(matched, usableBooks(), feesByToken());
@@ -286,6 +290,9 @@
     ticket().probability.value = "";
     ticket().note.value = "";
     ticket().limit.value = "";
+    const tick = market.tickSize > 0 ? market.tickSize : 0.001;
+    Object.assign(ticket().limit, { step: tick, min: tick, max: 1 - tick });
+    $("#ticket-limit span").textContent = `Precio límite, de ${tick.toLocaleString("es-ES", { maximumFractionDigits: 6 })} en ${tick.toLocaleString("es-ES", { maximumFractionDigits: 6 })}`;
     $("#ticket-output").textContent = "";
     $("#analyzer-status").textContent = "";
     $("#analyzer-meta").textContent = [market.category, PeleMarketMath.classifyLifecycle(market).label, `Cierre ${time(market.endDate)}`].join(" · ");
@@ -329,7 +336,7 @@
     const request = view.bookRequest += 1;
     if (!token) { view.bookError = "El mercado no publica contratos negociables."; renderAnalysis(); return; }
     try {
-      const book = await getJson(`/api/book?token=${token}`);
+      const book = await getBook(token);
       if (request !== view.bookRequest) return;
       view.book = book;
       view.bookError = book.status === "available" ? null : "Polymarket no tiene un libro de órdenes para este contrato.";
@@ -347,18 +354,19 @@
     const capital = inputNumber("capital");
     const limit = ticket().type.value === "limit" ? inputNumber("limit") : null;
     const asLimit = ticket().type.value === "limit";
-    const asks = book?.status === "available" ? book.asks : null;
+    const left = book?.status === "available" ? paper.remaining(session.state, book) : null;
+    const asks = left?.asks ?? null;
     // A resting order is evaluated at its own limit, the worst price it can pay.
     const execution = asLimit
       ? limit && capital ? finance.buy([{ price: limit, size: 1e9 }], capital, market.fees) : finance.insufficient("missing_execution")
-      : finance.buy(asks, capital, market.fees);
+      : paper.quoteBuy(session.state, book, capital, market.fees);
     const probability = inputNumber("probability", 100);
     const margin = inputNumber("margin", 100) ?? 0;
     const result = engine.decide({
-      market: { ...market, conditionId: market.conditionId }, book, execution, probability, margin,
+      market, book, bids: asLimit && limit && left ? engine.bidsAtLimit(left, limit) : left?.bids, execution, probability, margin,
       exposure: paper.exposure(session.state, valuation()), open: PeleMarketMath.classifyLifecycle(market).code === "open"
     });
-    return { market, book, capital, limit, asLimit, asks, execution, probability, margin, result };
+    return { market, book, left, capital, limit, asLimit, asks, execution, probability, margin, result };
   }
 
   function bookTable(book) {
@@ -430,13 +438,16 @@
         rows.map(row => [row.label, { text: signedMoney(row.expectedValue), tone: tone(row.expectedValue) }, { text: signedPct(row.expectedRoi), tone: tone(row.expectedRoi) }, row.status !== "available" ? "Sin liquidez" : row.partial ? "Parcial" : "Completa"]), "")));
     }
     if (result.invalidation.length) sections.push(h("section", null, h("h3", null, "La hipótesis deja de ser válida si"), h("ul", null, result.invalidation.map(item => h("li", null, item)))));
-    if (book?.status === "available") sections.push(h("section", null, h("h3", null, "Libro de órdenes"), bookTable(book)));
+    if (book?.status === "available") sections.push(h("section", null, h("h3", null, "Libro de órdenes"), bookTable(book),
+      current.left === book ? null : h("p", { class: "desk-note" }, "Los cálculos descuentan los contratos que tu simulación ya tomó de estas órdenes.")));
     $("#analysis").replaceChildren(...sections);
   }
 
   function submit(operation, success) {
     const output = $("#ticket-output");
-    // Recompute at the moment of the click: never trade on a stale screen.
+    // Recompute at the moment of the click, with what another tab may have
+    // traded: never trade on a stale screen.
+    load();
     renderAnalysis();
     try {
       operation(view.analysis);
@@ -506,20 +517,23 @@
   async function sell(position) {
     const market = cache.markets.get(position.conditionId);
     try {
-      const book = await getJson(`/api/book?token=${position.tokenId}`);
+      const book = await getBook(position.tokenId);
       if (book.status !== "available" || !market) throw new Error("no book");
       cache.books[position.tokenId] = book;
-      act(state => paper.sellPosition(state, { id: newId(), positionId: position.id, execution: finance.sell(book.bids, position.shares, market.fees), at: now() }));
-      await refreshPortfolio();
+      act(state => paper.sellPosition(state, { id: newId(), positionId: position.id, execution: finance.sell(paper.remaining(state, book).bids, position.shares, market.fees), book, at: now() }));
+      // A refresh would clear the reason why nothing was sold.
+      if (!cache.error) await refreshPortfolio();
     } catch { cache.error = "No se pudo consultar el libro para vender. La posición no cambió."; renderAll(); }
   }
 
   function lesson(performance) {
     if (!performance.forecasts) return "Aún no hay mercados resueltos con una estimación tuya. PELE no puede decir si aciertas.";
     if (!performance.sufficientSample) return `Muestra insuficiente: ${performance.forecasts} de ${performance.minimumSample} mercados resueltos. Las cifras siguientes son descriptivas, no concluyentes.`;
-    const compared = performance.brier < performance.marketBrier ? "menor" : "mayor";
-    const bias = Math.abs(performance.bias) < 0.03 ? "sin sesgo apreciable" : performance.bias > 0 ? "con sesgo optimista" : "con sesgo pesimista";
-    return `Tu error de predicción es ${compared} que el del mercado, ${bias}.`;
+    const { versusMarket, biasInterval } = performance;
+    if (!versusMarket) return `Muestra insuficiente: tus mercados resueltos son de menos de ${performance.minimumSample} eventos distintos, y los de un mismo evento no son pruebas independientes.`;
+    const compared = versusMarket.low > 0 ? "es menor que el del mercado" : versusMarket.high < 0 ? "es mayor que el del mercado" : "no se distingue del error del mercado: la diferencia puede ser azar";
+    const bias = biasInterval.low > 0 ? "Tus estimaciones son demasiado altas" : biasInterval.high < 0 ? "Tus estimaciones son demasiado bajas" : "No se aprecia un sesgo";
+    return `Tu error de predicción ${compared}. ${bias}.`;
   }
 
   /* One request per contract and session: a month of prices changes slowly. */
@@ -652,7 +666,7 @@
     const id = newId();
     submit(current => mutate(state => current.asLimit
       ? paper.placeOrder(state, { id, market: current.market, outcomeIndex: view.outcomeIndex, capital: current.capital, limitPrice: current.limit, fees: current.market.fees, decision: current.result, note: ticket().note.value, at: now() })
-      : paper.openPosition(state, { id, market: current.market, outcomeIndex: view.outcomeIndex, execution: current.execution, decision: current.result, note: ticket().note.value, at: now() })),
+      : paper.openPosition(state, { id, market: current.market, outcomeIndex: view.outcomeIndex, execution: current.execution, decision: current.result, note: ticket().note.value, book: current.book, at: now() })),
     analysis.asLimit ? "Orden simulada creada. La verás en Portafolio." : "Compra simulada registrada. La verás en Portafolio.");
   });
   $("#ticket-record").addEventListener("click", () => {

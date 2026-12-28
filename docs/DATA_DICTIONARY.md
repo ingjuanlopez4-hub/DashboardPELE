@@ -15,7 +15,8 @@
 | `fees` | `feesEnabled`, `feeSchedule` | Sin publicar no equivale a gratis |
 | `resolution` | `umaResolutionStatus` (v1), `resolutionStatus` (v2) | Pagos entre 0 y 1 que suman 1 |
 | `category` | `tags` | Tema amplio; si falta, palabras clave |
-| `minimumOrderSize` | `orderMinSize` | En USDC según la documentación |
+| `minimumOrderSize` | `orderMinSize` | En contratos, según la documentación del CLOB |
+| `tickSize` | `orderPriceMinTickSize` | Paso mínimo del precio límite |
 | `yesIndex` | `outcomes` | Sin Sí/No usa el primer resultado |
 
 ## Portafolio (`localStorage`, clave `pele-paper-v1`)

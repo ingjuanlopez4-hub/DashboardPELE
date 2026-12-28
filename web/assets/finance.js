@@ -12,6 +12,7 @@
 (function exposeFinance(root) {
   const MICRO = 1000000n;
   const FEE_SCALE = 1000000000000n;
+  const MAX_BOOK_AGE_SECONDS = 60;
 
   function number(value) {
     if (value === null || value === undefined || value === "" || typeof value === "boolean") return null;
@@ -76,6 +77,13 @@
     return clean.sort((a, b) => side === "asks" ? a.price - b.price : b.price - a.price);
   }
 
+  /* Seconds since a book arrived. `receivedAt` is set by the reader: comparing
+     the server's clock with a device that is behind makes any book look new. */
+  function bookAge(book, now) {
+    const at = Date.parse(book?.receivedAt ?? book?.fetchedAt);
+    return Number.isFinite(at) && Number.isFinite(now) ? Math.max(0, (now - at) / 1000) : null;
+  }
+
   function summarize(fills, requested, spent, unfilled) {
     const shares = fills.reduce((sum, fill) => sum + fill.shares, 0n);
     const notional = fills.reduce((sum, fill) => sum + fill.notional, 0n);
@@ -88,7 +96,8 @@
       requested: fromMicro(requested), shares: fromMicro(shares), notional: fromMicro(notional),
       fees: fromMicro(fees), total: fromMicro(spent), unfilled: fromMicro(unfilled),
       bestPrice: best, averagePrice: average, slippage: Math.abs(average - best),
-      effectivePrice: Number(spent) / Number(shares), levels: fills.length
+      effectivePrice: Number(spent) / Number(shares), levels: fills.length,
+      fills: fills.map(fill => ({ price: fill.price, shares: fromMicro(fill.shares) }))
     };
   }
 
@@ -183,7 +192,7 @@
   }
 
   const finance = {
-    number, toMicro, fromMicro, insufficient, normalizeFees, normalizeLevels, takerFee,
+    MAX_BOOK_AGE_SECONDS, bookAge, number, toMicro, fromMicro, insufficient, normalizeFees, normalizeLevels, takerFee,
     buy, sell, expectedValue, indicativeExecution
   };
   if (typeof module !== "undefined" && module.exports) module.exports = finance;

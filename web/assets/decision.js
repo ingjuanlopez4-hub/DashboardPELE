@@ -12,7 +12,7 @@
   const DEFAULT_LIMITS = Object.freeze({
     maxTradePct: 0.03, maxEventPct: 0.1, maxCategoryPct: 0.25, maxExposurePct: 0.5,
     maxDrawdownPct: 0.15, maxConsecutiveLosses: 5,
-    maxSpread: 0.05, maxSlippage: 0.03, maxRoundTripLoss: 0.15, maxBookAgeSeconds: 60
+    maxSpread: 0.05, maxSlippage: 0.03, maxRoundTripLoss: 0.15, maxBookAgeSeconds: finance.MAX_BOOK_AGE_SECONDS
   });
 
   const REASONS = {
@@ -37,6 +37,17 @@
     return Number.isFinite(bid) && Number.isFinite(ask) ? { mid: (bid + ask) / 2, spread: ask - bid } : null;
   }
 
+  /*
+   * A resting purchase fills only once the price has fallen to its limit, so
+   * today's higher bids will not be there: they move down with the spread.
+   */
+  function bidsAtLimit(book, limitPrice) {
+    const spread = midpoint(book)?.spread;
+    if (spread === undefined) return book?.bids;
+    const highest = finance.fromMicro(finance.toMicro(limitPrice - spread));
+    return highest > 0 ? book.bids.map(level => ({ ...level, price: Math.min(level.price, highest) })) : [];
+  }
+
   /* Losses that stop every new purchase, pending orders included. */
   function buyingBlock(risk, limits = DEFAULT_LIMITS) {
     if (risk.drawdown > limits.maxDrawdownPct + 1e-9) return `El portafolio cayó ${percent(risk.drawdown)} desde su máximo`;
@@ -44,7 +55,7 @@
     return null;
   }
 
-  function riskChecks({ capital, market, exposure, limits }) {
+  function riskChecks({ capital, shares, market, exposure, limits }) {
     const { equity } = exposure;
     const checks = [
       ["trade", "Capital por operación", capital / equity, limits.maxTradePct],
@@ -62,8 +73,8 @@
     });
     if (market.minimumOrderSize > 0) {
       checks.push({
-        key: "minimum", label: "Orden mínima del mercado", value: capital, limit: market.minimumOrderSize, passed: capital >= market.minimumOrderSize,
-        text: `El mercado ${capital >= market.minimumOrderSize ? "admite" : "rechaza"} este tamaño: mínimo ${market.minimumOrderSize} USDC`
+        key: "minimum", label: "Orden mínima del mercado", value: shares, limit: market.minimumOrderSize, passed: shares >= market.minimumOrderSize,
+        text: `El mercado ${shares >= market.minimumOrderSize ? "admite" : "rechaza"} este tamaño: mínimo ${market.minimumOrderSize} contratos`
       });
     }
     checks.push({
@@ -75,13 +86,14 @@
 
   /*
    * `probability` is the user's estimate for the purchased outcome and `margin`
-   * the uncertainty they declare around it (both 0-1).
+   * the uncertainty they declare around it (both 0-1). `bids` are those still
+   * available to this portfolio, when it already sold to some.
    */
-  function decide({ market, book, execution, probability = null, margin = 0, exposure, limits = DEFAULT_LIMITS, open = true, now = Date.now() }) {
+  function decide({ market, book, bids = book?.bids, execution, probability = null, margin = 0, exposure, limits = DEFAULT_LIMITS, open = true, now = Date.now() }) {
     const favorable = [];
     const unfavorable = [];
     const quote = midpoint(book);
-    const age = book?.fetchedAt ? Math.max(0, (now - Date.parse(book.fetchedAt)) / 1000) : null;
+    const age = finance.bookAge(book, now);
     const base = {
       marketProbability: quote?.mid ?? null, spread: quote?.spread ?? null,
       estimate: probability, interval: null, value: null, worstCase: null,
@@ -106,7 +118,7 @@
     (quote.spread <= limits.maxSpread ? favorable : unfavorable).push(`Spread de ${points(quote.spread)}`);
     (slippage <= limits.maxSlippage ? favorable : unfavorable).push(`Deslizamiento de ${points(slippage)} para este tamaño`);
     // Cents of spread say little about cheap contracts: 1 of 2 cents is half the money.
-    const exit = finance.sell(book.bids, execution.shares, market.fees);
+    const exit = finance.sell(bids, execution.shares, market.fees);
     base.roundTripLoss = exit.status === "filled" ? 1 - exit.total / execution.total : null;
     const costlyExit = base.roundTripLoss === null || base.roundTripLoss > limits.maxRoundTripLoss;
     (costlyExit ? unfavorable : favorable).push(base.roundTripLoss === null
@@ -127,7 +139,7 @@
       `El precio efectivo supera ${percent(probability)}`,
       "Cambian las reglas o la fuente de resolución"
     ];
-    base.checks = riskChecks({ capital: execution.total, market, exposure, limits });
+    base.checks = riskChecks({ capital: execution.total, shares: execution.shares, market, exposure, limits });
     const failed = base.checks.filter(check => !check.passed);
     (base.value.expectedValue > 0 ? favorable : unfavorable).push(`Retorno esperado neto de ${percent(base.value.expectedRoi)} con tu estimación`);
     (base.worstCase.expectedValue > 0 ? favorable : unfavorable).push(`Retorno esperado neto de ${percent(base.worstCase.expectedRoi)} en el extremo bajo de tu margen`);
@@ -168,7 +180,7 @@
     ];
   }
 
-  const decision = { DEFAULT_LIMITS, REASONS, buyingBlock, decide, midpoint, riskChecks, sensitivity };
+  const decision = { DEFAULT_LIMITS, REASONS, bidsAtLimit, buyingBlock, decide, midpoint, riskChecks, sensitivity };
   if (typeof module !== "undefined" && module.exports) module.exports = decision;
   root.PeleDecision = decision;
 })(globalThis);
