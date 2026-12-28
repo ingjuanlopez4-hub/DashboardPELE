@@ -1,36 +1,34 @@
 <!doctype html>
-<!--
-  THESIS: PELE convierte contratos dispersos en un registro de intensidad; rechaza el terminal financiero oscuro y la cuadrícula de tarjetas.
-  OWN-WORLD: Papel técnico azul pálido, tinta berenjena, retícula mineral y marcas naranja reservadas para anomalías y acciones.
-  STORY: El analista reconoce qué señal vibra, compara su lectura, verifica la procedencia y decide dónde profundizar.
-  FIRST VIEWPORT: Una tesis compacta comparte plano con una traza continua y el balance Sí/No; la pila operativa comienza inmediatamente después.
-  FORM: Sismógrafo de mercado, cuarta dirección grounded; bandas horizontales sobre mesa de registro, seed cf310662.
--->
 <html lang="es">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Explora mercados abiertos de Polymarket y compara precio, liquidez, actividad, spread y solidez de cada señal con procedencia visible.">
-  <meta property="og:title" content="PELE | Radar de señales de Polymarket">
+  <meta property="og:title" content="PELE | Financial Decision Intelligence">
   <meta property="og:description" content="Detecta qué mercados merecen atención, compara sus señales y verifica de dónde sale cada lectura.">
   <meta property="og:type" content="website">
   <meta name="theme-color" content="#321844">
-  <title>PELE | Radar de señales de Polymarket</title>
+  <title>PELE | Financial Decision Intelligence</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Atkinson+Hyperlegible:wght@400;700&family=Azeret+Mono:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/styles.css?v=9">
-  <script src="/assets/market-math.js?v=5" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=10">
+  <link rel="stylesheet" href="/assets/desk.css?v=1">
+  <script src="/assets/market-math.js?v=6" defer></script>
+  <script src="/assets/finance.js?v=1" defer></script>
+  <script src="/assets/decision.js?v=1" defer></script>
+  <script src="/assets/portfolio.js?v=1" defer></script>
+  <script src="/assets/desk.js?v=1" defer></script>
   <script src="/assets/watch.js?v=2" defer></script>
-  <script src="/assets/app.js?v=9" defer></script>
+  <script src="/assets/app.js?v=10" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#markets">Saltar a mercados</a>
   <header class="topbar">
     <a class="brand" href="/" aria-label="PELE inicio">
       <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span>PELE <small>Registro de señales</small></span>
+      <span>PELE <small>Financial Decision Intelligence</small></span>
     </a>
       <div class="topbar-meta">
          <span class="edition">Gamma / muestra pública</span>
@@ -42,29 +40,39 @@
     </div>
   </header>
 
+  <nav class="views" aria-label="Pantallas principales">
+    <a href="#centro">Centro de decisión</a>
+    <a href="#analizar">Analizador</a>
+    <a href="#portafolio">Portafolio</a>
+    <span class="paper-mode">Simulación · sin dinero real</span>
+  </nav>
+
   <main>
-    <section class="hero" aria-labelledby="page-title">
-      <div class="hero-copy">
-         <p class="eyebrow">Estación pública / señales de Polymarket</p>
-         <h1 id="page-title">El mercado<br>no habla.<br><span>Deja trazas.</span></h1>
-        <div class="hero-bottom">
-           <p class="intro">PELE convierte precio, liquidez y actividad en señales explicables para identificar qué mercados merecen atención, comparar lecturas y verificar su procedencia.</p>
-           <a class="hero-link" href="#markets">Explorar señales activas <span aria-hidden="true">↓</span></a>
-         </div>
-       </div>
-       <svg class="signal-trace" viewBox="0 0 1200 180" preserveAspectRatio="none" aria-hidden="true">
-         <path class="trace-ghost" d="M0 92H1200"></path>
-         <path class="trace-live" pathLength="1" d="M0 92 L70 92 L84 78 L99 106 L113 92 L240 92 L252 88 L264 96 L276 92 L410 92 L426 48 L442 135 L458 65 L474 116 L490 92 L650 92 L662 84 L674 100 L686 92 L810 92 L825 22 L840 155 L856 50 L872 126 L888 92 L1010 92 L1025 70 L1040 110 L1055 92 L1200 92"></path>
-       </svg>
-       <div class="sample-health" id="sample-health" aria-label="Estado operativo de la muestra">
-         <div class="sample-health-heading"><span>Estado de la muestra</span><strong id="sample-status">Conectando</strong></div>
-         <dl>
-           <div><dt>Señales que requieren atención</dt><dd id="sample-attention">--</dd></div>
-           <div><dt>Cobertura de cambio 24 h</dt><dd id="sample-coverage">--</dd></div>
-           <div><dt>Observación más reciente</dt><dd id="sample-freshness">--</dd></div>
-         </dl>
-         <p>La media simple Sí/No permanece en el resumen inferior; no se interpreta como consenso.</p>
-       </div>
+   <div id="view-centro" class="view">
+    <section class="desk" aria-labelledby="page-title">
+      <header class="desk-head">
+        <h1 id="page-title">¿Qué necesita mi atención hoy?</h1>
+        <p id="desk-storage" class="desk-warning" role="alert" hidden></p>
+      </header>
+      <dl class="figures" id="desk-figures"></dl>
+      <div class="desk-columns">
+        <section aria-labelledby="priorities-title">
+          <h2 id="priorities-title">Alertas prioritarias</h2>
+          <ul class="priorities" id="priorities"></ul>
+        </section>
+        <section class="sample-health" id="sample-health" aria-label="Estado de las fuentes de datos">
+          <div class="sample-health-heading"><span>Fuente de mercados</span><strong id="sample-status">Conectando</strong></div>
+          <dl>
+            <div><dt>Mercados con reglas activadas</dt><dd id="sample-attention">--</dd></div>
+            <div><dt>Con cambio de 24 h publicado</dt><dd id="sample-coverage">--</dd></div>
+            <div><dt>Observación más reciente</dt><dd id="sample-freshness">--</dd></div>
+          </dl>
+        </section>
+      </div>
+      <section aria-labelledby="opportunities-title">
+        <h2 id="opportunities-title">Mercados con tu estimación</h2>
+        <div id="opportunities-table"></div>
+      </section>
     </section>
 
     <section class="workspace" id="markets" aria-labelledby="markets-title">
@@ -242,6 +250,61 @@
         </details>
       </div>
     </section>
+   </div>
+
+   <section id="view-analizar" class="view desk" aria-labelledby="analyzer-title" hidden>
+      <header class="desk-head">
+        <h1 id="analyzer-title" tabindex="-1">¿Por qué considerar esta oportunidad?</h1>
+        <label class="field"><span>Mercado</span><select id="analyzer-select"></select></label>
+      </header>
+      <p id="analyzer-status" class="desk-note" role="status" aria-live="polite"></p>
+      <div id="analyzer" hidden>
+        <div class="analyzer-market">
+          <p class="eyebrow" id="analyzer-meta"></p>
+          <h2 id="analyzer-question"></h2>
+          <details><summary>Reglas de resolución</summary><p id="analyzer-rules" class="rules"></p><p id="analyzer-links"></p></details>
+        </div>
+        <div class="analyzer-columns">
+          <form id="ticket" class="ticket" novalidate>
+            <h3>Tu hipótesis</h3>
+            <fieldset><legend>Resultado</legend><div id="ticket-outcomes" class="segmented"></div></fieldset>
+            <label class="field"><span>Tu probabilidad de que ocurra (%)</span><input name="probability" type="number" inputmode="decimal" min="1" max="99" step="0.1" placeholder="1–99"></label>
+            <label class="field"><span>Margen de incertidumbre (± pp)</span><input name="margin" type="number" inputmode="decimal" min="0" max="50" step="0.5" value="5"></label>
+            <label class="field"><span>Capital hipotético (USD)</span><input name="capital" type="number" inputmode="decimal" min="1" step="0.01" value="20"></label>
+            <label class="field"><span>Orden</span><select name="type"><option value="market">Inmediata, contra el libro</option><option value="limit">Con precio límite</option></select></label>
+            <label class="field" id="ticket-limit" hidden><span>Precio límite (0,001–0,999)</span><input name="limit" type="number" inputmode="decimal" min="0.001" max="0.999" step="0.001"></label>
+            <label class="field"><span>Justificación</span><textarea name="note" rows="3" maxlength="1000" placeholder="Qué sabes que el precio no refleja"></textarea></label>
+            <button type="submit" class="primary" id="ticket-simulate">Simular operación</button>
+            <button type="button" class="secondary-button" id="ticket-record">Registrar sin operar</button>
+            <output id="ticket-output" role="status"></output>
+          </form>
+          <div class="analysis" id="analysis" aria-live="off"></div>
+        </div>
+      </div>
+   </section>
+
+   <section id="view-portafolio" class="view desk" aria-labelledby="portfolio-title" hidden>
+      <header class="desk-head">
+        <h1 id="portfolio-title" tabindex="-1">¿Mis decisiones están funcionando?</h1>
+        <div class="desk-actions">
+          <button type="button" class="secondary-button" id="portfolio-refresh">Actualizar precios</button>
+          <button type="button" class="secondary-button" id="portfolio-csv">Exportar CSV</button>
+          <button type="button" class="secondary-button" id="portfolio-backup">Copia de seguridad</button>
+        </div>
+      </header>
+      <p id="portfolio-status" class="desk-note" role="status" aria-live="polite"></p>
+      <div id="portfolio"></div>
+      <details class="reset-portfolio">
+        <summary>Reiniciar portafolio simulado</summary>
+        <form id="portfolio-reset">
+          <p>Borra posiciones, historial y diario de este navegador. Descarga antes una copia si quieres conservarlos.</p>
+          <label class="field"><span>Capital inicial (USD)</span><input name="capital" type="number" min="1" max="1000000000" step="0.01" value="1000" required></label>
+          <label class="field"><span>Escribe REINICIAR para confirmar</span><input name="confirm" autocomplete="off" required></label>
+          <button type="submit" class="secondary-button">Borrar y empezar de nuevo</button>
+          <output role="status"></output>
+        </form>
+      </details>
+   </section>
   </main>
 
   <footer><span>PELE / Predictive Event Liquidity Engine</span><span>Lectura informativa, no asesoramiento financiero</span><span>Mercados públicos de <a href="https://polymarket.com" target="_blank" rel="noopener noreferrer">Polymarket</a> vía Gamma</span></footer>

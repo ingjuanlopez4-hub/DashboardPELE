@@ -1,7 +1,7 @@
 "use strict";
 
 const PAGE_SIZE = 10;
-const { expectedReturn, simpleAverage, formatChange, classifyLifecycle, freshness } = globalThis.PeleMarketMath;
+const { simpleAverage, formatChange, classifyLifecycle, freshness } = globalThis.PeleMarketMath;
 
 const storedAlerts = (() => {
   try {
@@ -334,7 +334,7 @@ function card(market) {
          <div><span>Solidez</span><strong class="scan-confidence"></strong></div>
       </div>
       <p class="scan-reason"><span>Qué merece atención</span><strong></strong></p>
-       <div class="card-actions"><button class="compare-button" type="button" aria-pressed="false"></button><button class="alert-button quick-watch" type="button" aria-pressed="false"></button></div>
+       <div class="card-actions"><a class="analyze-link">Analizar y simular</a><button class="compare-button" type="button" aria-pressed="false"></button><button class="alert-button quick-watch" type="button" aria-pressed="false"></button></div>
       <details class="signal-details">
         <summary>Ver lectura completa</summary>
         <div class="model-readout" aria-label="Lecturas derivadas de datos de mercado">
@@ -363,7 +363,7 @@ function card(market) {
           <div class="gbm-projection">
             <div class="gbm-heading"><span>Movimiento Browniano Geométrico</span><small class="gbm-meta"></small></div>
             <div class="gbm-values">
-              <div><span>Mediana simulada al cierre</span><strong class="gbm-median"></strong></div>
+              <div><span>Media simulada al cierre</span><strong class="gbm-median"></strong></div>
               <div><span>Rango simulado P5–P95</span><strong class="gbm-range"></strong></div>
             </div>
             <p class="gbm-note"></p>
@@ -379,8 +379,6 @@ function card(market) {
              <div class="regional-context"><strong>Fuentes regionales</strong><div></div><small></small></div>
            </div>
            <div class="dossier-proof"><span>Pruebas y procedencia</span><div></div><small></small></div>
-          <label class="personal-belief"><span>Tu probabilidad estimada de Sí (%)</span><input type="number" min="1" max="99" step="1"><strong class="personal-edge" role="status" aria-live="polite"></strong></label>
-          <small class="ev-formula">Retorno relativo estimado = (probabilidad propia − spread) ÷ precio − 1. No es una cantidad en dólares.</small>
            <button class="alert-button dossier-watch" type="button" aria-pressed="false"></button>
         </div>
       </details>
@@ -467,10 +465,10 @@ function card(market) {
   const gbmNote = article.querySelector(".gbm-note");
   if (gbm?.status === "available") {
     gbmMeta.textContent = `${gbm.paths.toLocaleString("es-ES")} trayectorias · ${Math.round(gbm.horizonDays)} días`;
-    gbmMedian.textContent = percent.format(gbm.median);
+    gbmMedian.textContent = percent.format(gbm.mean);
     gbmRange.textContent = `${percent.format(gbm.p05)}–${percent.format(gbm.p95)}`;
     const calibration = gbm.calibration === "gamma" ? "calibrada con Gamma" : "volatilidad asumida";
-    gbmNote.textContent = `σ anualizada ${gbm.volatility.toFixed(2)} · ${calibration}. Proyección probabilística, no pronóstico garantizado.`;
+    gbmNote.textContent = `σ anualizada ${gbm.volatility.toFixed(2)} · ${calibration}. La media coincide con el precio por construcción: el rango mide incertidumbre, no estima si el evento ocurrirá.`;
   } else {
     const reasons = {
       short_term_market: "No se ejecuta en mercados con 7 días o menos hasta el cierre.",
@@ -528,37 +526,7 @@ function card(market) {
   }
   const observedAt = safeDate(dossier.provenance?.observedAt);
   article.querySelector(".dossier-proof small").textContent = `ID ${dossier.provenance?.marketId || "no publicado"} · Fuente ${dossier.provenance?.source || "no disponible"}${observedAt ? ` · observada ${observedAt.toLocaleString("es-ES")}` : " · fecha de observación no publicada"}`;
-  const personalInput = article.querySelector(".personal-belief input");
-  const personalEdge = article.querySelector(".personal-edge");
-  personalInput.value = savedUi.belief || "";
-  personalInput.placeholder = "1–99";
-  const updatePersonalEdge = () => {
-    if (personalInput.value === "") {
-      personalEdge.textContent = "Introduce tu estimación";
-      personalEdge.className = "personal-edge";
-      return;
-    }
-    const cost = finite(market.spread);
-    if (probability === null || cost === null) {
-      personalEdge.textContent = "No calculable: falta precio o spread";
-      personalEdge.className = "personal-edge";
-      return;
-    }
-    const belief = clamp(Number(personalInput.value) / 100);
-    const value = expectedReturn(belief, probability, cost);
-    if (value === null) {
-      personalEdge.textContent = "No calculable en este límite de precio";
-      personalEdge.className = "personal-edge";
-      return;
-    }
-    personalEdge.textContent = `${value >= 0 ? "+" : "−"}${percent.format(Math.abs(value))} retorno relativo`;
-    personalEdge.className = value >= 0 ? "personal-edge edge-positive" : "personal-edge edge-negative";
-  };
-  personalInput.addEventListener("input", () => {
-    state.marketUi.set(key, { ...(state.marketUi.get(key) || {}), belief: personalInput.value });
-    updatePersonalEdge();
-  });
-  updatePersonalEdge();
+  article.querySelector(".analyze-link").href = `#analizar/${encodeURIComponent(market.conditionId)}`;
   const alertButtons = article.querySelectorAll(".alert-button");
   const shortQuestion = market.question.length > 90 ? `${market.question.slice(0, 87)}…` : market.question;
   const updateAlertButton = () => {
@@ -795,6 +763,7 @@ async function loadMarkets({ reset = false, refresh = false } = {}) {
     elements.loadMore.removeAttribute("aria-busy");
     elements.loadMore.textContent = "Cargar más mercados";
     populateCategories(); updateKpis(); render(); persistAlerts();
+    PeleDesk.marketsLoaded(state.markets, state.dataState);
   }
 }
 

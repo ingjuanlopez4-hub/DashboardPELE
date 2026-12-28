@@ -4,7 +4,8 @@ const {
   DEFAULT_LIMIT,
   MAX_LIMIT,
   MarketDataError,
-  fetchMarkets
+  fetchMarkets,
+  fetchMarketsById
 } = require("../serverless/market-data");
 
 function parsePagination(requestUrl = "/api/markets") {
@@ -22,6 +23,16 @@ function parsePagination(requestUrl = "/api/markets") {
   return { limit, offset };
 }
 
+function parseIds(requestUrl = "/api/markets") {
+  const value = new URL(requestUrl, "http://localhost").searchParams.get("ids");
+  if (value === null) return null;
+  const ids = [...new Set(value.toLowerCase().split(","))];
+  if (ids.length > 20 || !ids.every(id => /^0x[0-9a-f]{64}$/.test(id))) {
+    throw new RangeError("ids must be 1 to 20 comma-separated condition ids");
+  }
+  return ids;
+}
+
 function send(response, status, payload) {
   response.statusCode = status;
   response.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -36,6 +47,15 @@ async function marketsHandler(request, response) {
     return send(response, 405, { error: { code: "method_not_allowed", message: "Method not allowed" } });
   }
   try {
+    const ids = parseIds(request.url);
+    if (ids) {
+      const markets = await fetchMarketsById(ids);
+      return send(response, 200, {
+        markets, count: markets.length, source: "gamma",
+        missing: ids.filter(id => !markets.some(market => market.conditionId.toLowerCase() === id)),
+        generatedAt: new Date().toISOString()
+      });
+    }
     const { limit, offset } = parsePagination(request.url);
     const markets = await fetchMarkets(limit, offset);
     const supplementalSources = markets.sources || { dataApi: "unavailable", regional: "unavailable" };
@@ -72,3 +92,4 @@ async function marketsHandler(request, response) {
 
 module.exports = marketsHandler;
 module.exports.parsePagination = parsePagination;
+module.exports.parseIds = parseIds;

@@ -1,6 +1,9 @@
 "use strict";
 
+const { normalizeFees, normalizeLevels } = require("../web/assets/finance");
+
 const GAMMA_MARKETS_URL = "https://gamma-api.polymarket.com/markets";
+const CLOB_BOOK_URL = "https://clob.polymarket.com/book";
 const DATA_API_URL = "https://data-api.polymarket.com";
 const DEFAULT_LIMIT = 60;
 const MAX_LIMIT = 100;
@@ -8,6 +11,7 @@ const TIMEOUT_MS = 10000;
 const ANALYTICS_TIMEOUT_MS = 5000;
 const ANALYTICS_BATCH_SIZE = 20;
 const GBM_PATHS = 1000;
+const GBM_STEPS = 24;
 const GBM_SHORT_TERM_DAYS = 7;
 
 class MarketDataError extends Error {
@@ -143,16 +147,23 @@ function calculateGbmProjection(raw, probability, now = Date.now()) {
   const { volatility, sources, calibration } = estimateGbmVolatility(raw, probability);
   const horizonYears = horizonDays / 365;
   const initialLogOdds = logit(probability);
-  const drift = -0.5 * volatility * volatility * horizonYears;
-  const diffusion = volatility * Math.sqrt(horizonYears);
+  const stepYears = horizonYears / GBM_STEPS;
+  const stepVariance = volatility * volatility * stepYears;
+  const stepDiffusion = Math.sqrt(stepVariance);
   const random = seededRandom(raw.conditionId || raw.id || raw.question || probability);
   const outcomes = [];
   let total = 0;
   for (let index = 0; index < GBM_PATHS; index += 1) {
-    const first = Math.max(random(), Number.EPSILON);
-    const second = random();
-    const normal = Math.sqrt(-2 * Math.log(first)) * Math.cos(2 * Math.PI * second);
-    const projected = 1 / (1 + Math.exp(-(initialLogOdds + drift + diffusion * normal)));
+    let logOdds = initialLogOdds;
+    let projected = probability;
+    for (let step = 0; step < GBM_STEPS; step += 1) {
+      const first = Math.max(random(), Number.EPSILON);
+      const normal = Math.sqrt(-2 * Math.log(first)) * Math.cos(2 * Math.PI * random());
+      // Ito correction that keeps the price a martingale: without evidence of an
+      // edge, the model must not predict a move towards Yes or No.
+      logOdds += (projected - 0.5) * stepVariance + stepDiffusion * normal;
+      projected = 1 / (1 + Math.exp(-logOdds));
+    }
     outcomes.push(projected);
     total += projected;
   }
@@ -303,7 +314,7 @@ function buildSignalDossier(raw, market) {
       { key: "change24h", label: "Cambio 24h", value: market.intelligence.change24h, source: "gamma", kind: "observed" },
       { key: "activity", label: "Presión de actividad", value: market.intelligence.activityScore, source: "pele", kind: "derived" },
       { key: "confidence", label: "Solidez", value: market.confidence.score, source: "pele", kind: "derived" },
-      { key: "gbm", label: "GBM al cierre", value: market.gbm.status === "available" ? market.gbm.median : null, source: "pele", kind: "model" }
+      { key: "gbm", label: "GBM al cierre (media)", value: market.gbm.status === "available" ? market.gbm.mean : null, source: "pele", kind: "model" }
     ],
     provenance: {
       marketId: market.id || null,
@@ -345,6 +356,17 @@ function normalizeRegionalSources(raw) {
     }
   }
   return { status: items.length ? "available" : "unavailable", region: "latam", items };
+}
+
+/* Final payouts per outcome, only once Gamma reports the resolution as final. */
+function normalizeResolution(raw, prices) {
+  const final = raw.closed === true && String(raw.umaResolutionStatus || "").toLowerCase() === "resolved";
+  if (!final) return { status: "pending", payouts: null };
+  const total = prices.reduce((sum, price) => sum + (price ?? NaN), 0);
+  if (prices.length !== 2 || !prices.every(price => [0, 0.5, 1].includes(price)) || total !== 1) {
+    return { status: "inconsistent", payouts: null };
+  }
+  return { status: "resolved", payouts: prices };
 }
 
 function unavailableMetric(reason = "source_unavailable") {
@@ -509,6 +531,9 @@ function normalizeMarket(raw) {
   const market = {
     id: String(raw.conditionId || raw.id || ""),
     conditionId: String(raw.conditionId || ""),
+    eventId: event.id === null || event.id === undefined ? null : String(event.id),
+    description: String(raw.description || event.description || "").trim(),
+    resolutionSource: String(raw.resolutionSource || event.resolutionSource || "").trim(),
     question: String(raw.question || "Untitled market").trim(),
     category: category(raw),
     probability: probability === null ? null : Math.round(probability * 10000) / 10000,
@@ -525,6 +550,11 @@ function normalizeMarket(raw) {
     updatedAt: String(raw.updatedAt || ""),
     endDate: String(raw.endDate || raw.endDateIso || ""),
     outcomes,
+    outcomePrices: prices,
+    yesIndex,
+    fees: normalizeFees(raw),
+    resolution: normalizeResolution(raw, prices),
+    minimumOrderSize: nonNegativeNumber(raw.orderMinSize),
     clobTokenIds: jsonList(raw.clobTokenIds).map(String),
     negRisk: raw.negRisk === true,
     marketStructure: {
@@ -582,6 +612,58 @@ async function fetchMarkets(limit = DEFAULT_LIMIT, offset = 0, fetchImpl = globa
   }
 }
 
+/* Current state of specific markets, including closed ones, for settlement. */
+async function fetchMarketsById(conditionIds, fetchImpl = globalThis.fetch) {
+  const requests = ["false", "true"].map(closed => {
+    const url = new URL(GAMMA_MARKETS_URL);
+    url.searchParams.set("limit", String(conditionIds.length));
+    url.searchParams.set("closed", closed);
+    for (const id of conditionIds) url.searchParams.append("condition_ids", id);
+    return fetchJson(url, fetchImpl, TIMEOUT_MS);
+  });
+  try {
+    const rows = (await Promise.all(requests)).flat();
+    const requested = new Set(conditionIds.map(id => id.toLowerCase()));
+    const found = new Map(rows
+      .filter(row => requested.has(String(row?.conditionId || "").toLowerCase()))
+      .map(row => [row.conditionId.toLowerCase(), normalizeMarket(row)]));
+    return [...found.values()];
+  } catch (error) {
+    throw new MarketDataError("Gamma API is temporarily unavailable", { cause: error });
+  }
+}
+
+async function fetchOrderBook(tokenId, fetchImpl = globalThis.fetch) {
+  const url = new URL(CLOB_BOOK_URL);
+  url.searchParams.set("token_id", tokenId);
+  let response;
+  let payload;
+  try {
+    response = await fetchImpl(url, {
+      headers: { Accept: "application/json", "User-Agent": "PELE-dashboard/1.0" },
+      signal: AbortSignal.timeout(ANALYTICS_TIMEOUT_MS)
+    });
+    if (response.status === 404) return { status: "unavailable", reason: "no_order_book", tokenId };
+    if (!response.ok) throw new Error(`CLOB status ${response.status}`);
+    payload = await response.json();
+  } catch (error) {
+    throw new MarketDataError("Order book is temporarily unavailable", { cause: error });
+  }
+  const bids = normalizeLevels(payload?.bids, "bids");
+  const asks = normalizeLevels(payload?.asks, "asks");
+  if (String(payload?.asset_id || "") !== tokenId || !bids || !asks) {
+    throw new MarketDataError("CLOB returned an unexpected order book");
+  }
+  if (bids.length && asks.length && bids[0].price >= asks[0].price) {
+    throw new MarketDataError("CLOB returned a crossed order book");
+  }
+  return {
+    status: "available", tokenId, bids, asks, source: "polymarket_clob",
+    sourceTimestamp: payload.timestamp ? String(payload.timestamp) : null,
+    fetchedAt: new Date().toISOString()
+  };
+}
+
 module.exports = {
   DEFAULT_LIMIT,
   MAX_LIMIT,
@@ -594,6 +676,8 @@ module.exports = {
   enrichMarketStructure,
   estimateGbmVolatility,
   fetchMarkets,
+  fetchMarketsById,
+  fetchOrderBook,
   normalizeMarket,
   normalizeRegionalSources
 };

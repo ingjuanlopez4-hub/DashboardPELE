@@ -1,0 +1,134 @@
+"use strict";
+
+/*
+ * Browser flow against the real handlers. Upstream responses are SYNTHETIC
+ * fixtures: this proves the application, not the providers' live contracts.
+ * Run with `npm run test:e2e`; needs the `playwright` package and Chromium.
+ */
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { chromium, devices } = require("playwright");
+
+const id = digit => `0x${digit.repeat(64)}`;
+const inDays = days => new Date(Date.now() + days * 86400000).toISOString();
+const upstream = { resolved: false, booksDown: false, requests: 0 };
+
+function gammaMarket(digit, question, extra = {}) {
+  return {
+    id: digit, conditionId: id(digit), question, slug: `m-${digit}`, category: "Economy",
+    description: "Se resuelve Sí si la fuente oficial lo confirma antes del cierre. <img src=x onerror=alert(1)>",
+    outcomes: '["Yes","No"]', outcomePrices: '["0.50","0.50"]', clobTokenIds: `["${digit}1","${digit}2"]`,
+    volumeNum: 2e6, volume24hr: 3e5, liquidityNum: 4e5, spread: 0.01, bestBid: 0.49, bestAsk: 0.5,
+    oneDayPriceChange: 0.06, oneWeekPriceChange: -0.02, competitive: 0.9, active: true, closed: false, acceptingOrders: true,
+    updatedAt: new Date().toISOString(), endDate: inDays(40), feesEnabled: true, feeSchedule: { rate: 0.05, exponent: 1, takerOnly: true },
+    events: [{ id: `e${digit}`, slug: `m-${digit}` }], ...extra
+  };
+}
+
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, options) => {
+  const url = new URL(String(input));
+  const json = (payload, status = 200) => new Response(JSON.stringify(payload), { status });
+  if (url.hostname === "127.0.0.1") return realFetch(input, options);
+  upstream.requests += 1;
+  if (url.hostname === "gamma-api.polymarket.com") {
+    const first = gammaMarket("1", "¿Bajará la tasa de referencia en marzo?", upstream.resolved ? { closed: true, active: false, umaResolutionStatus: "resolved", outcomePrices: '["1","0"]' } : {});
+    const all = [first, gammaMarket("2", "¿Superará la inflación el 4 % este año?", { feesEnabled: undefined, feeSchedule: undefined })];
+    const ids = url.searchParams.getAll("condition_ids");
+    return json(ids.length ? all.filter(market => ids.includes(market.conditionId) && String(market.closed) === url.searchParams.get("closed")) : all);
+  }
+  if (url.hostname === "clob.polymarket.com") {
+    if (upstream.booksDown) return json({}, 503);
+    return json({ asset_id: url.searchParams.get("token_id"), timestamp: String(Date.now()), bids: [{ price: "0.48", size: "900" }, { price: "0.49", size: "500" }], asks: [{ price: "0.51", size: "800" }, { price: "0.50", size: "500" }] });
+  }
+  return json([]);
+};
+
+const { createWebServer } = require("../../scripts/web_server");
+
+async function noOverflow(page, label) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  assert.ok(overflow <= 0, `${label}: ${overflow}px of horizontal overflow`);
+}
+
+for (const [name, context] of [
+  ["desktop", { viewport: { width: 1280, height: 900 } }], ["tablet", { viewport: { width: 820, height: 1180 } }],
+  ["android", devices["Pixel 7"]], ["small", { viewport: { width: 320, height: 640 } }]
+]) {
+  test(`analyse, simulate, settle and review on ${name}`, async () => {
+    Object.assign(upstream, { resolved: false, booksDown: false });
+    const server = createWebServer();
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const browser = await chromium.launch();
+    try {
+      const page = await (await browser.newContext({ ...context, acceptDownloads: true })).newPage();
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      page.on("dialog", dialog => { errors.push("unexpected dialog"); dialog.dismiss(); });
+      const shot = async step => process.env.PELE_SHOTS && page.screenshot({ path: `${process.env.PELE_SHOTS}/${name}-${step}.png`, fullPage: true });
+      const base = `http://127.0.0.1:${server.address().port}`;
+      await page.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort());
+
+      await page.goto(base);
+      await page.locator(".market-card").first().waitFor();
+      assert.equal(await page.locator(".market-card").count(), 2);
+      await noOverflow(page, "center");
+      await shot("1-centro");
+
+      // A market without a published fee is never evaluated as free.
+      await page.goto(`${base}/#analizar/${id("2")}`);
+      await page.locator('.verdict[data-status="INSUFFICIENT_DATA"]').waitFor();
+      assert.match(await page.locator(".verdict").innerText(), /comisión/);
+
+      await page.goto(`${base}/#centro`);
+      await page.locator(".market-card").filter({ hasText: "tasa de referencia" }).locator(".analyze-link").click();
+      await page.locator('.verdict[data-status="WATCH"]').waitFor();
+      assert.equal(await page.locator("#ticket-simulate").isDisabled(), true);
+      await page.fill('[name="probability"]', "70");
+      await page.locator('.verdict[data-status="ANALYZE"]').waitFor();
+      await page.fill('#ticket [name="capital"]', "500");
+      await page.locator('.verdict[data-status="RISK_BLOCKED"]').waitFor();
+      assert.equal(await page.locator("#ticket-simulate").isDisabled(), true);
+      await page.fill('#ticket [name="capital"]', "20");
+      await page.fill('[name="note"]', "Prueba automatizada");
+      await noOverflow(page, "analyzer");
+      await shot("2-analizador");
+      await page.click("#ticket-simulate");
+      await page.getByText("Compra simulada registrada").waitFor();
+
+      await page.click('.views a[href="#portafolio"]');
+      await page.locator("#portfolio").getByRole("button", { name: /Vender/ }).waitFor();
+      await noOverflow(page, "portfolio");
+      await shot("3-portafolio");
+      await page.reload();
+      await page.locator("#portfolio").getByRole("button", { name: /Vender/ }).waitFor();
+
+      upstream.booksDown = true;
+      await page.click("#portfolio-refresh");
+      await page.getByText("no respondieron").waitFor();
+      upstream.booksDown = false;
+
+      upstream.resolved = true;
+      await page.click("#portfolio-refresh");
+      await page.getByText("Sin posiciones abiertas.").waitFor();
+      const state = await page.evaluate(() => JSON.parse(localStorage.getItem("pele-paper-v1")));
+      assert.deepEqual(state.trades.map(trade => trade.kind), ["BUY", "SETTLE"]);
+      assert.ok(state.cash > 1015 && state.cash < 1020, String(state.cash));
+      assert.equal(state.decisions[0].result.payout, 1);
+      assert.match(await page.locator("#portfolio").innerText(), /Muestra insuficiente: 1 de 30/);
+      const [download] = await Promise.all([page.waitForEvent("download"), page.click("#portfolio-csv")]);
+      assert.equal(download.suggestedFilename(), "pele-operaciones-simuladas.csv");
+
+      await page.evaluate(() => localStorage.setItem("pele-paper-v1", "{broken"));
+      await page.goto(`${base}/#centro`);
+      await page.reload();
+      await page.getByText("está dañado").waitFor();
+      assert.equal(await page.evaluate(() => localStorage.getItem("pele-paper-v1")), "{broken");
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+}

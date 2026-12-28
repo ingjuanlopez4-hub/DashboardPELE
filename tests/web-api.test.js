@@ -9,12 +9,14 @@ const {
   calculateIntelligence,
   calculateWalletConcentration,
   fetchMarkets,
+  fetchMarketsById,
+  fetchOrderBook,
   normalizeMarket,
   normalizeRegionalSources
 } = require("../serverless/market-data");
-const { parsePagination } = require("../api/markets");
+const { parseIds, parsePagination } = require("../api/markets");
 const { createWebServer } = require("../scripts/web_server");
-const { expectedReturn, simpleAverage, formatChange, classifyLifecycle, freshness } = require("../web/assets/market-math");
+const { simpleAverage, formatChange, classifyLifecycle, freshness } = require("../web/assets/market-math");
 
 const RAW_MARKET = {
   id: "42",
@@ -30,12 +32,6 @@ const RAW_MARKET = {
   updatedAt: "2026-07-26T12:30:00Z",
   events: [{ slug: "bitcoin-price-in-2027" }]
 };
-
-test("calculates relative expected return without assigning a currency", () => {
-  assert.equal(expectedReturn(0.8, 0.5, 0.02), 0.56);
-  assert.ok(Math.abs(expectedReturn(0.4, 0.5, 0.02) + 0.24) < Number.EPSILON);
-  assert.equal(expectedReturn(0.8, 0, 0.02), null);
-});
 
 test("calculates an unweighted sample average", () => {
   assert.equal(simpleAverage([0.2, 0.5, 0.8]), 0.5);
@@ -460,4 +456,57 @@ test("Telegram requires both settings and does not expose credentials on failure
   })("sample");
   assert.equal(payload.chat_id, "123");
   assert.equal(payload.text, "sample");
+});
+
+test("the GBM projection does not predict a direction", () => {
+  const now = Date.parse("2026-07-26T00:00:00Z");
+  for (const probability of [0.1, 0.35, 0.5, 0.8]) {
+    // Average over independent seeds: 40,000 paths, standard error below 0.003.
+    const means = Array.from({ length: 40 }, (_, index) => calculateGbmProjection({
+      conditionId: `seed-${index}`, endDate: "2027-07-26T00:00:00Z", oneWeekPriceChange: 0.02
+    }, probability, now).mean);
+    const mean = means.reduce((sum, value) => sum + value, 0) / means.length;
+    assert.ok(Math.abs(mean - probability) < 0.012, `${probability} -> ${mean}`);
+  }
+});
+
+const ID = `0x${"c".repeat(64)}`;
+
+test("publishes fees, outcome tokens and final resolutions per market", () => {
+  const market = normalizeMarket({ ...RAW_MARKET, conditionId: ID, feesEnabled: true, feeSchedule: { rate: 0.05, exponent: 1 }, events: [{ id: 9, slug: "e" }] });
+  assert.equal(market.fees.rate, 0.05);
+  assert.equal(market.eventId, "9");
+  assert.deepEqual(market.outcomePrices, [0.63, 0.37]);
+  assert.equal(market.resolution.status, "pending");
+  const closed = { ...RAW_MARKET, closed: true, outcomePrices: '["1", "0"]' };
+  assert.equal(normalizeMarket(closed).resolution.status, "pending");
+  assert.deepEqual(normalizeMarket({ ...closed, umaResolutionStatus: "resolved" }).resolution, { status: "resolved", payouts: [1, 0] });
+  assert.equal(normalizeMarket({ ...closed, umaResolutionStatus: "resolved", outcomePrices: '["0.98", "0.02"]' }).resolution.status, "inconsistent");
+  assert.equal(normalizeMarket(RAW_MARKET).fees.status, "unavailable");
+});
+
+test("looks up open and closed markets by id and ignores unrequested rows", async () => {
+  const calls = [];
+  const markets = await fetchMarketsById([ID], async url => {
+    calls.push(url.searchParams.get("closed"));
+    return { ok: true, json: async () => url.searchParams.get("closed") === "true" ? [{ ...RAW_MARKET, conditionId: ID }, RAW_MARKET] : [] };
+  });
+  assert.deepEqual(calls.sort(), ["false", "true"]);
+  assert.deepEqual(markets.map(market => market.conditionId), [ID]);
+  assert.deepEqual(parseIds(`/api/markets?ids=${ID},${ID.toUpperCase().replace("0X", "0x")}`), [ID]);
+  assert.equal(parseIds("/api/markets"), null);
+  for (const ids of ["", "1", `${ID},x`]) assert.throws(() => parseIds(`/api/markets?ids=${ids}`), RangeError);
+});
+
+test("normalises order books and rejects inconsistent ones", async () => {
+  const reply = (payload, status = 200) => async () => ({ ok: status === 200, status, json: async () => payload });
+  const raw = { asset_id: "12", timestamp: "1766900000000", bids: [{ price: "0.4", size: "5" }, { price: "0.45", size: "1" }], asks: [{ price: "0.6", size: "5" }, { price: "0.5", size: "1" }] };
+  const book = await fetchOrderBook("12", reply(raw));
+  assert.equal(book.bids[0].price, 0.45);
+  assert.equal(book.asks[0].price, 0.5);
+  assert.equal((await fetchOrderBook("12", reply({}, 404))).status, "unavailable");
+  for (const bad of [{ ...raw, asset_id: "13" }, { ...raw, asks: [{ price: "0.3", size: "1" }] }, { ...raw, bids: null }, {}]) {
+    await assert.rejects(fetchOrderBook("12", reply(bad)), MarketDataError);
+  }
+  await assert.rejects(fetchOrderBook("12", reply({}, 500)), MarketDataError);
 });
