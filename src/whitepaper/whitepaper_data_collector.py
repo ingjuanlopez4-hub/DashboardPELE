@@ -169,17 +169,16 @@ class WhitepaperDataCollector:
                 t0 = asyncio.get_event_loop().time()
                 analyzer = RobustnessAnalyzer()
                 robustness_results = await analyzer.run_all(
-                    trades=backtest_result.trades,
-                    equity_curve=backtest_result.equity_curve,
+                    backtest_result,
                     markets=selected,
-                    backtest_results=backtest_result,
                     db=self._db,
+                    n_trials=len(results.sweep.all_results) if results.sweep else 1,
                 )
                 results.robustness = robustness_results
                 timing["robustness"] = asyncio.get_event_loop().time() - t0
-                logger.info("Robustness analysis: p-value=%.6f, Sharpe drop=%.4f",
-                            robustness_results.permutation_p_value,
-                            robustness_results.sharpe_drop)
+                logger.info("Robustness analysis: status=%s adjusted p-value=%s holdout=%s",
+                            robustness_results.status, robustness_results.adjusted_p_value,
+                            robustness_results.holdout_status)
             except Exception as exc:
                 errors.append(f"Robustness analysis failed: {exc}")
                 logger.warning("Robustness analysis failed, continuing: %s", exc)

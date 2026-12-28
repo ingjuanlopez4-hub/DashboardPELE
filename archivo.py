@@ -13,7 +13,7 @@ import math
 import threading
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from statistics import mean, stdev, StatisticsError
 from typing import Any, Awaitable, Callable
@@ -351,14 +351,20 @@ class ArchivoBacktest:
             daily_pnl[t.timestamp[:10]] += pnl
 
         if len(daily_pnl) >= 2:
-            vals = [float(v) for v in daily_pnl.values()]
+            # Days without trades count as zero; these markets open every day.
+            first = date.fromisoformat(min(daily_pnl))
+            days = (date.fromisoformat(max(daily_pnl)) - first).days + 1
+            vals = [
+                float(daily_pnl.get((first + timedelta(days=i)).isoformat(), 0))
+                for i in range(days)
+            ]
             mu = mean(vals)
             try:
                 sigma = stdev(vals)
             except StatisticsError:
                 sigma = 0.0
             sharpe = (
-                Decimal(str(round(mu / sigma * math.sqrt(252), 8)))
+                Decimal(str(round(mu / sigma * math.sqrt(365), 8)))
                 if sigma > 0
                 else Decimal("0")
             )

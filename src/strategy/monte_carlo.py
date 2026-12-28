@@ -210,10 +210,10 @@ class MonteCarloSimulator:
         n_paths: int,
         seed: int,
     ) -> tuple[float, float, float]:
-        """Run GBM simulation using FULLY VECTORIZED numpy (no Python loops).
+        """Run the log-odds simulation, vectorised across paths.
 
         Runs in a separate process via ProcessPoolExecutor to avoid
-        blocking the event loop. Generates ALL random numbers at once.
+        blocking the event loop.
 
         Parameters
         ----------
@@ -239,20 +239,17 @@ class MonteCarloSimulator:
         n_steps = 200  # Fixed number of time steps
         dt = T / n_steps
 
-        # Generate ALL random numbers at once (vectorized)
-        # Shape: (n_steps, n_paths) or (n_paths, n_steps)
-        Z = rng.standard_normal((n_paths, n_steps))
+        Z = rng.standard_normal((n_steps, n_paths))
+        variance = sigma * sigma * dt
+        vol = math.sqrt(variance)
 
-        # Vectorized GBM: drift + volatility * noise
-        drift = (mu - 0.5 * sigma * sigma) * dt
-        vol = sigma * math.sqrt(dt)
-
-        # Cumulative sum along time axis (vectorized)
-        log_returns = drift + vol * Z
-        cumulative_returns = np.sum(log_returns, axis=1)
-
-        # Final log-odds => sigmoid => price
-        lo_T = lo0 + cumulative_returns
+        # The Ito term (p - 1/2) * sigma^2 keeps the price a martingale when
+        # mu = 0. The former -sigma^2/2, correct for log-prices but not for
+        # log-odds, pushed every contract towards NO and produced a fake edge.
+        lo_T = np.full(n_paths, lo0)
+        for shocks in Z:
+            p = 1.0 / (1.0 + np.exp(-np.clip(lo_T, -700.0, 700.0)))
+            lo_T += mu * dt + (p - 0.5) * variance + vol * shocks
         lo_T_clipped = np.clip(lo_T, -700.0, 700.0)
         p_T = 1.0 / (1.0 + np.exp(-lo_T_clipped))
         p_T = np.clip(p_T, 1e-12, 1.0 - 1e-12)
@@ -276,7 +273,8 @@ class MonteCarloSimulator:
         """
         rng = np.random.default_rng()
         z = rng.standard_normal(n_paths)
-        lo_T = lo0 + (mu - 0.5 * sigma * sigma) * dt + sigma * math.sqrt(dt) * z
+        p0 = 1.0 / (1.0 + math.exp(-min(max(lo0, -700), 700)))
+        lo_T = lo0 + (mu + (p0 - 0.5) * sigma * sigma) * dt + sigma * math.sqrt(dt) * z
         lo_T_clipped = np.clip(lo_T, -700, 700)
         p_T = 1.0 / (1.0 + np.exp(-lo_T_clipped))
         p_T = np.clip(p_T, 1e-12, 1 - 1e-12)
@@ -296,18 +294,16 @@ class MonteCarloSimulator:
 
         if len(price_history) >= 10:
             prices_f = [float(p) for p in price_history]
-            log_rets = [
-                math.log(prices_f[i] / prices_f[i - 1])
-                for i in range(1, len(prices_f))
-                if prices_f[i - 1] > 0 and prices_f[i] > 0
-            ]
+            # The simulation moves log-odds, so its volatility is measured there.
+            log_odds = [math.log(p / (1 - p)) for p in prices_f if 0 < p < 1]
+            log_rets = [after - before for before, after in zip(log_odds, log_odds[1:])]
             if len(log_rets) >= MIN_VOL_HISTORY:
-                hist_vol = float(np.std(log_rets)) * math.sqrt(252 * 24)
+                hist_vol = float(np.std(log_rets)) * math.sqrt(365 * 24)
                 vols.append(min(hist_vol, 5.0))
 
         if spread is not None and mid_price is not None and mid_price > 0:
             spread_pct = float(spread / mid_price)
-            spread_vol = spread_pct * math.sqrt(252 * 24)
+            spread_vol = spread_pct * math.sqrt(365 * 24)
             vols.append(min(spread_vol, 5.0))
 
         if not vols:

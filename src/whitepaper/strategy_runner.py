@@ -23,6 +23,7 @@ from typing import Any, Optional
 
 import numpy as np
 
+from src.analytics.statistics import sharpe, sortino
 from src.data.database import OrderBookSnapshot, PolymarketDatabase, TradeRecord
 from src.data.market_tracker import TrackedMarket
 from src.strategy.finbert_sentiment import FinBERTSentimentAnalyzer
@@ -39,7 +40,9 @@ DEFAULT_PARAMS: dict[str, Any] = {
     "w_wick": Decimal("0.40"),
     "w_sentiment": Decimal("0.30"),
     "w_montecarlo": Decimal("0.30"),
-    "base_fee_pct": Decimal("0.2"),
+    # Taker fee = shares * rate * price * (1 - price). Historical fee schedules
+    # are not stored, so this is an ASSUMPTION applied to entry and exit.
+    "fee_rate": Decimal("0.05"),
     "initial_balance": Decimal("10000"),
 }
 
@@ -68,7 +71,12 @@ class BacktestResults:
     timestamps: list[str] = field(default_factory=list)
     trade_pnls: list[Decimal] = field(default_factory=list)
     historical_points: int = 0
-    data_source: str = "synthetic"
+    # none | historical | synthetic | mixed. Counts below give the composition.
+    data_source: str = "none"
+    historical_trades: int = 0
+    synthetic_trades: int = 0
+    # Trades filled at the mid price because the snapshot had no bid/ask.
+    mid_price_fills: int = 0
     params_used: dict[str, Any] = field(default_factory=dict)
 
     def summary_dict(self) -> dict[str, Any]:
@@ -90,6 +98,10 @@ class BacktestResults:
             "losing_trades": self.losing_trades,
             "historical_points": self.historical_points,
             "data_source": self.data_source,
+            "historical_trades": self.historical_trades,
+            "synthetic_trades": self.synthetic_trades,
+            "mid_price_fills": self.mid_price_fills,
+            "sharpe_basis": "per_trade",
         }
 
 
@@ -108,6 +120,12 @@ class StrategyBacktestRunner:
         News fetcher for fetching articles per market. If omitted, no real news is fetched.
     sentiment_concurrency : int
         Maximum number of markets to process news+sentiment for in parallel.
+    allow_synthetic : bool
+        Simulate random prices for markets without history. Results are then
+        labelled ``synthetic`` or ``mixed``.
+    persist_trades : bool
+        Store the trades. Sweeps and holdouts disable it so that their runs do
+        not mix with the main backtest.
     """
 
     def __init__(
@@ -117,8 +135,12 @@ class StrategyBacktestRunner:
         sentiment_analyzer: Optional[FinBERTSentimentAnalyzer] = None,
         news_fetcher: Optional[NewsFetcher] = None,
         sentiment_concurrency: int = 5,
+        allow_synthetic: bool = True,
+        persist_trades: bool = True,
     ) -> None:
         self._db = db
+        self._allow_synthetic = allow_synthetic
+        self._persist_trades = persist_trades
         self._params = {**DEFAULT_PARAMS, **(params or {})}
         self._rng = random.Random(42)
         self._sentiment_analyzer = sentiment_analyzer
@@ -168,6 +190,7 @@ class StrategyBacktestRunner:
         equity_curve: list[Decimal] = [current_balance]
         timestamps: list[str] = [datetime.now(timezone.utc).isoformat()]
 
+        sources: set[str] = set()
         for tm in markets:
             result = await self._run_single_market(
                 tm, current_balance, start_date=start_date, end_date=end_date
@@ -175,8 +198,11 @@ class StrategyBacktestRunner:
             all_trades.extend(result.trades)
             aggregated.trade_pnls.extend(result.trade_pnls)
             aggregated.historical_points += result.historical_points
-            if result.data_source == "historical":
-                aggregated.data_source = "historical"
+            if result.data_source != "none":
+                sources.add(result.data_source)
+            aggregated.historical_trades += result.historical_trades
+            aggregated.synthetic_trades += result.synthetic_trades
+            aggregated.mid_price_fills += result.mid_price_fills
 
             for pnl, timestamp in zip(result.trade_pnls, result.timestamps[1:]):
                 current_balance += pnl
@@ -187,6 +213,7 @@ class StrategyBacktestRunner:
                 aggregated.winning_trades += result.winning_trades
                 aggregated.losing_trades += result.losing_trades
 
+        aggregated.data_source = sources.pop() if len(sources) == 1 else "mixed" if sources else "none"
         aggregated.trades = all_trades
         aggregated.total_trades = len(all_trades)
         aggregated.final_balance = current_balance
@@ -211,15 +238,9 @@ class StrategyBacktestRunner:
                     returns.append((eq[i] - eq[i - 1]) / eq[i - 1])
             aggregated.daily_returns = returns
 
-            if len(returns) > 1:
-                mean_r = np.mean(returns)
-                std_r = np.std(returns, ddof=1)
-                aggregated.sharpe_ratio = float(mean_r / std_r * math.sqrt(252)) if std_r > 1e-10 else 0.0
-
-                neg_returns = [r for r in returns if r < 0]
-                if neg_returns:
-                    downside_std = np.std(neg_returns, ddof=1)
-                    aggregated.sortino_ratio = float(mean_r / downside_std * math.sqrt(252)) if downside_std > 1e-10 else 0.0
+            # Per trade, not annualised: trades are not evenly spaced in time.
+            aggregated.sharpe_ratio = sharpe(returns) or 0.0
+            aggregated.sortino_ratio = sortino(returns) or 0.0
 
             peak = Decimal("0")
             dd_sum = Decimal("0")
@@ -231,11 +252,11 @@ class StrategyBacktestRunner:
             aggregated.max_drawdown_pct = dd_sum.quantize(Decimal("0.01"))
 
             if aggregated.max_drawdown_pct > 0:
-                annualized_return = float(aggregated.total_return_pct) / 100.0
-                max_dd = float(aggregated.max_drawdown_pct) / 100.0
-                aggregated.calmar_ratio = annualized_return / max_dd if max_dd > 0 else 0.0
+                # Total return over drawdown; the period is not annualised.
+                aggregated.calmar_ratio = float(aggregated.total_return_pct / aggregated.max_drawdown_pct)
 
-        await self._db.insert_trades_bulk(all_trades)
+        if self._persist_trades:
+            await self._db.insert_trades_bulk(all_trades)
         logger.info("Backtest complete: PnL=%s, Sharpe=%.2f, WinRate=%.1f%%",
                      aggregated.net_pnl, aggregated.sharpe_ratio, aggregated.win_rate * 100)
         return aggregated
@@ -371,7 +392,10 @@ class StrategyBacktestRunner:
             ]
             result.data_source = "historical"
             result.historical_points = len(price_points)
+        elif not self._allow_synthetic:
+            return result
         else:
+            result.data_source = "synthetic"
             n_steps = self._rng.randint(20, 100)
             price = snap.mid_price
             price_points = [
@@ -392,7 +416,7 @@ class StrategyBacktestRunner:
         timestamps = [price_points[0][1]]
         rolling_history: list[Decimal] = [mid]
 
-        for (price, timestamp, row), (next_price, _, _) in zip(
+        for (price, timestamp, row), (next_price, _, next_row) in zip(
             price_points[:-1], price_points[1:]
         ):
             signal = self._generate_signal(
@@ -408,11 +432,18 @@ class StrategyBacktestRunner:
                 threshold = self._params["min_edge"]
                 ev = signal.get("ev", Decimal("0"))
                 if abs(ev) >= threshold:
-                    trade = self._execute_trade(tm, signal, balance_step, price, tick)
+                    entry, entry_quoted = self._fill_price(row, price, signal["side"], opening=True)
+                    trade = self._execute_trade(tm, signal, balance_step, entry, tick)
                     if trade is not None:
                         trade.timestamp = timestamp
                         result.trades.append(trade)
-                        pnl = self._trade_pnl(trade, price, next_price)
+                        exit_price, exit_quoted = self._fill_price(next_row, next_price, trade.side, opening=False)
+                        pnl = self._trade_pnl(trade, exit_price)
+                        result.mid_price_fills += not (entry_quoted and exit_quoted)
+                        if result.data_source == "historical":
+                            result.historical_trades += 1
+                        else:
+                            result.synthetic_trades += 1
                         result.trade_pnls.append(pnl)
                         balance_step += pnl
 
@@ -464,20 +495,32 @@ class StrategyBacktestRunner:
             ask_depth_5=decimal_value("ask_depth_5"),
         )
 
-    def _trade_pnl(
-        self, trade: TradeRecord, price: Decimal, next_price: Decimal
-    ) -> Decimal:
-        entry = Decimal("1") - price if trade.side == "BUY_NO" else price
-        exit_price = (
-            Decimal("1") - next_price
-            if trade.side == "BUY_NO"
-            else next_price
-        )
-        if entry <= 0:
-            return Decimal("0")
-        gross = trade.usdc_amount * ((exit_price / entry) - Decimal("1"))
-        fee = trade.usdc_amount * self._params["base_fee_pct"] / Decimal("100")
-        return (gross - fee).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+    @staticmethod
+    def _fill_price(
+        row: dict[str, Any] | None, mid: Decimal, side: str, opening: bool
+    ) -> tuple[Decimal, bool]:
+        """Price of the purchased outcome and whether it was a real quote.
+
+        Rows quote the YES token: buying pays the ask and selling receives the
+        bid; NO mirrors them. Without a quote the mid is used and reported.
+        """
+        def quote(key: str) -> Decimal | None:
+            value = Decimal(str((row or {}).get(key) or "0"))
+            return value if 0 < value < 1 else None
+
+        is_no = side == "BUY_NO"
+        price = quote("best_bid" if opening == is_no else "best_ask")
+        quoted = price is not None
+        price = mid if price is None else price
+        return (Decimal("1") - price if is_no else price), quoted
+
+    def _fee(self, shares: Decimal, price: Decimal) -> Decimal:
+        return shares * self._params["fee_rate"] * price * (Decimal("1") - price)
+
+    def _trade_pnl(self, trade: TradeRecord, exit_price: Decimal) -> Decimal:
+        exit_fee = self._fee(trade.size, exit_price)
+        proceeds = trade.size * exit_price - exit_fee
+        return (proceeds - trade.usdc_amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
 
     def _make_fallback_snapshot(self, tm: TrackedMarket) -> Optional[OrderBookSnapshot]:
         yes_price = None
@@ -623,11 +666,12 @@ class StrategyBacktestRunner:
 
         if abs(imbalance) > threshold:
             ev = imbalance * 0.5
-            prob = 0.5 + abs(imbalance) * 0.15
+            # Probability of YES: below one half when the book is bearish.
+            prob = 0.5 + imbalance * 0.15
             direction = "bullish" if imbalance > 0 else "bearish"
             return {
                 "ev": round(ev, 4),
-                "probability": round(min(prob, 0.95), 4),
+                "probability": round(prob, 4),
                 "signal": f"wick_{direction}",
                 "imbalance": round(imbalance, 4),
             }
@@ -732,30 +776,32 @@ class StrategyBacktestRunner:
         price: Decimal,
         tick: Decimal,
     ) -> Optional[TradeRecord]:
-        """Execute a single simulated trade, applying Kelly sizing and fees."""
+        """Size and fill a simulated trade; `price` is that of the purchased outcome."""
         ev = abs(signal.get("ev", Decimal("0")))
         prob = signal.get("probability", Decimal("0.5"))
         side = signal["side"]
 
         kelly_fraction = self._params["kelly_fraction"]
         max_pos_pct = self._params["max_position_size_pct"]
-        base_fee = self._params["base_fee_pct"]
 
-        p = float(prob)
-        b = float(ev) / max(float(ev), 0.001)
-        kelly_pct = max(0, (p * b - (1 - p)) / b) if b > 0 else 0
-        position_pct = min(float(max_pos_pct), kelly_pct * float(kelly_fraction) * 100)
-        position_size = balance * Decimal(str(round(position_pct / 100, 6)))
-        position_size = position_size.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+        executed_price = price.quantize(tick, rounding=ROUND_HALF_EVEN)
+        if not 0 < executed_price < 1:
+            return None
+        # Cost of a contract paying 1, so full Kelly is (p - cost) / (1 - cost).
+        cost = executed_price + self._fee(Decimal("1"), executed_price)
+        win_probability = Decimal("1") - prob if side == "BUY_NO" else prob
+        if cost >= 1 or win_probability <= cost:
+            return None
+        kelly_pct = (win_probability - cost) / (Decimal("1") - cost) * kelly_fraction * Decimal("100")
+        position_size = (balance * min(max_pos_pct, kelly_pct) / Decimal("100")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_EVEN
+        )
 
         if position_size < Decimal("1"):
             return None
 
-        fee = position_size * base_fee / Decimal("100")
-        net_size = position_size - fee
-        executed_price = price.quantize(tick, rounding=ROUND_HALF_EVEN)
+        shares = position_size / cost
 
-        snap = next(iter(tm.snapshots.values())) if tm.snapshots else None
         token_id = ""
         for token in tm.tokens:
             if side == "BUY_YES" and token.outcome.upper() == "YES":
@@ -770,49 +816,12 @@ class StrategyBacktestRunner:
             token_id=token_id or "unknown",
             side=side,
             price=executed_price,
-            size=net_size,
+            size=shares,
             usdc_amount=position_size,
-            fee_pct=base_fee,
+            fee_pct=(self._fee(shares, executed_price) / position_size * Decimal("100")).quantize(Decimal("0.0001")),
             signal_source=signal.get("signal_source", "combined"),
             probability=prob,
             ev=ev,
             win_rate=Decimal(str(signal.get("win_rate", 50))),
         )
         return trade
-
-    async def run_backtest_aggregated(
-        self,
-        results: list[BacktestResults],
-    ) -> BacktestResults:
-        """Aggregate multiple per-market backtest results into one."""
-        if not results:
-            return BacktestResults()
-
-        agg = BacktestResults(
-            initial_balance=results[0].initial_balance,
-            params_used=dict(self._params),
-        )
-
-        all_trades = []
-        equity = [agg.initial_balance]
-        timestamps = [results[0].timestamps[0] if results[0].timestamps else datetime.now(timezone.utc).isoformat()]
-
-        for r in results:
-            all_trades.extend(r.trades)
-            agg.winning_trades += r.winning_trades
-            agg.losing_trades += r.losing_trades
-            for i in range(len(r.equity_curve)):
-                if i < len(r.equity_curve) - 1:
-                    if len(equity) <= i + 1:
-                        equity.append(equity[-1])
-                    equity[i + 1] += r.equity_curve[i + 1]
-
-        agg.trades = all_trades
-        agg.total_trades = len(all_trades)
-        agg.final_balance = sum(r.final_balance for r in results)
-        agg.net_pnl = agg.final_balance - agg.initial_balance
-
-        if agg.total_trades > 0:
-            agg.win_rate = agg.winning_trades / agg.total_trades
-
-        return agg

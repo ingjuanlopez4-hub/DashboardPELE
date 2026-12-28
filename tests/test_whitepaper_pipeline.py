@@ -661,22 +661,6 @@ class TestParameterSweep:
 # ═════════════════════════════════════════════════════════════════════════
 
 class TestRobustnessAnalyzer:
-    def test_permutation_test(self) -> None:
-        analyzer = RobustnessAnalyzer(seed=42)
-
-        trades = [
-            TradeRecord(market_id="m1", token_id="t1", side="BUY_YES", price=Decimal("0.5"), size=Decimal("10"), usdc_amount=Decimal("5")),
-            TradeRecord(market_id="m1", token_id="t1", side="BUY_YES", price=Decimal("0.5"), size=Decimal("10"), usdc_amount=Decimal("3")),
-            TradeRecord(market_id="m1", token_id="t1", side="BUY_NO", price=Decimal("0.5"), size=Decimal("10"), usdc_amount=Decimal("2")),
-            TradeRecord(market_id="m1", token_id="t1", side="BUY_YES", price=Decimal("0.5"), size=Decimal("10"), usdc_amount=Decimal("4")),
-            TradeRecord(market_id="m1", token_id="t1", side="BUY_YES", price=Decimal("0.5"), size=Decimal("10"), usdc_amount=Decimal("6")),
-        ]
-
-        result = asyncio.run(analyzer.permutation_test(trades, n_permutations=100))
-        assert "p_value" in result
-        assert "sharpe_null" in result
-        assert len(result["sharpe_null"]) == 100
-
     def test_monte_carlo_equity(self) -> None:
         analyzer = RobustnessAnalyzer(seed=42)
         equity = [Decimal("10000"), Decimal("10100"), Decimal("9900"), Decimal("10200"), Decimal("10300")]
@@ -688,21 +672,10 @@ class TestRobustnessAnalyzer:
         assert len(result["upper_95"]) == len(equity)
         assert len(result["lower_95"]) == len(equity)
 
-    def test_sharpe_computation(self) -> None:
-        analyzer = RobustnessAnalyzer()
-        trades = [
-            TradeRecord(market_id="m1", token_id="t1", side="BUY_YES", price=Decimal("0.5"), size=Decimal("10"), usdc_amount=Decimal("1")),
-            TradeRecord(market_id="m1", token_id="t1", side="BUY_YES", price=Decimal("0.5"), size=Decimal("10"), usdc_amount=Decimal("1")),
-            TradeRecord(market_id="m1", token_id="t1", side="BUY_YES", price=Decimal("0.5"), size=Decimal("10"), usdc_amount=Decimal("1")),
-        ]
-        sharpe = analyzer._compute_sharpe(trades)
-        assert isinstance(sharpe, float)
-
-    def test_robustness_results_dataclass(self) -> None:
+    def test_defaults_do_not_claim_a_result(self) -> None:
         rr = RobustnessResults()
-        assert rr.permutation_p_value == 0.0
-        assert rr.observed_sharpe == 0.0
-        assert rr.sharpe_drop == 0.0
+        assert rr.status == rr.holdout_status == "insufficient_data"
+        assert rr.p_value is None and rr.observed_sharpe is None and rr.test_pnl is None
 
 
 # ═════════════════════════════════════════════════════════════════════════

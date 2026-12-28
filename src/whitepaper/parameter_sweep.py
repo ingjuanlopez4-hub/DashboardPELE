@@ -129,7 +129,7 @@ class ParameterSweeper:
         for idx, combo in enumerate(combinations):
             params = dict(zip(keys, combo))
 
-            runner = StrategyBacktestRunner(self._db, params=params)
+            runner = StrategyBacktestRunner(self._db, params=params, persist_trades=False)
             bt_result = await runner.run_backtest(markets)
 
             entry = {
@@ -194,7 +194,7 @@ class ParameterSweeper:
 
         for val in param_values:
             params = {**fixed, param_name: val}
-            runner = StrategyBacktestRunner(self._db, params=params)
+            runner = StrategyBacktestRunner(self._db, params=params, persist_trades=False)
             bt_result = await runner.run_backtest(markets)
 
             results.append({

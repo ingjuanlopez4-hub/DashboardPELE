@@ -6,7 +6,7 @@ The whitepaper documents:
   - Strategy methodology
   - Market discovery and selection
   - Backtest results with equity curves, drawdown, and return distribution
-  - Robustness analysis (permutation test, Monte Carlo equity, OOS test)
+  - Robustness analysis (mean return test, Monte Carlo equity, chronological holdout)
   - Sensitivity analysis (parameter sweep heatmaps)
   - Liquidity analysis
   - Risk management
@@ -15,17 +15,19 @@ The whitepaper documents:
 
 import json
 import logging
+import math
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
+from html import escape
 from typing import Any, Optional
 
 import numpy as np
 
 from src.data.database import MarketInfo
 from src.data.market_tracker import TrackedMarket
-from src.whitepaper.strategy_runner import BacktestResults
+from src.whitepaper.strategy_runner import DEFAULT_PARAMS, BacktestResults
 from src.whitepaper.parameter_sweep import SweepResults
 from src.whitepaper.robustness_analyzer import RobustnessResults
 
@@ -181,7 +183,7 @@ li {{ margin: 4px 0; }}
     <li><strong>Strategy:</strong> Multi-factor signal combining Wick-Fishing order book manipulation detection, FinBERT sentiment analysis, and Monte Carlo price simulation.</li>
     <li><strong>Market Selection:</strong> Quantitative liquidity scoring with 5 weighted criteria; only top-scoring markets (score &gt; 0.4) are traded.</li>
     <li><strong>Risk Management:</strong> Fractional Kelly sizing, circuit breakers, max drawdown limits, and category-level exposure caps.</li>
-    <li><strong>Robustness:</strong> Permutation test p-value, Monte Carlo equity confidence bands, and out-of-sample validation confirm strategy stability.</li>
+    <li><strong>Robustness:</strong> {ROBUSTNESS_SUMMARY}</li>
 </ul>
 </div>
 
@@ -209,11 +211,11 @@ li {{ margin: 4px 0; }}
 <p>The strategy combines three independent signals:</p>
 <ul>
     <li><strong>Wick-Fishing Detection:</strong> Analyzes order book imbalance (bid vs ask depth within 5 levels). Large imbalances (&gt;30%) suggest potential manipulation patterns. The signal EV scales with imbalance magnitude.</li>
-    <li><strong>FinBERT Sentiment:</strong> Financial BERT model evaluates news sentiment. Category-specific baseline probabilities with Gaussian noise simulate real sentiment distributions.</li>
+    <li><strong>FinBERT Sentiment:</strong> Financial BERT model evaluates news sentiment. Current news is never applied to historical prices, so this signal is neutral in historical replays.</li>
     <li><strong>Monte Carlo Simulation:</strong> 10,000 price trajectories are simulated using geometric Brownian motion. The proportion of paths ending above current price determines the directional probability.</li>
 </ul>
 <p><strong>Signal Combination:</strong> <code>combined_ev = 0.40 * wick_ev + 0.30 * sentiment_ev + 0.30 * mc_ev</code></p>
-<p><strong>Position Sizing:</strong> Fractional Kelly criterion with default 0.25 fraction, capped at 3% of balance per position. Polymarket base fee of 0.2% is applied to all trades.</p>
+<p><strong>Position Sizing:</strong> Fractional Kelly criterion with default 0.25 fraction, capped at 3% of balance per position. Fees follow <code>shares * rate * p * (1 - p)</code> with an assumed rate of {FEE_RATE} on entry and exit; historical fee schedules are not stored.</p>
 </div>
 
 <!-- ============================================================ -->
@@ -244,14 +246,16 @@ li {{ margin: 4px 0; }}
 <div class="section">
 <h2>4. Backtest Results</h2>
 
+<p><strong>Data composition:</strong> {DATA_COMPOSITION}</p>
+
 <h3>4.1 Performance Metrics</h3>
 <table>
 <tr><th>Metric</th><th>Value</th></tr>
 <tr><td>Net PnL</td><td>${NET_PNL}</td></tr>
 <tr><td>Total Return</td><td>{TOTAL_RETURN}%</td></tr>
-<tr><td>Sharpe Ratio (annualized)</td><td>{SHARPE_RATIO}</td></tr>
-<tr><td>Sortino Ratio</td><td>{SORTINO_RATIO}</td></tr>
-<tr><td>Calmar Ratio</td><td>{CALMAR_RATIO}</td></tr>
+<tr><td>Sharpe Ratio (per trade, not annualized)</td><td>{SHARPE_RATIO}</td></tr>
+<tr><td>Sortino Ratio (per trade)</td><td>{SORTINO_RATIO}</td></tr>
+<tr><td>Total Return / Max Drawdown</td><td>{CALMAR_RATIO}</td></tr>
 <tr><td>Max Drawdown</td><td>{MAX_DRAWDOWN}%</td></tr>
 <tr><td>Win Rate</td><td>{WIN_RATE}%</td></tr>
 <tr><td>Profit Factor</td><td>{PROFIT_FACTOR}</td></tr>
@@ -275,28 +279,33 @@ li {{ margin: 4px 0; }}
 <div class="section">
 <h2>5. Robustness Analysis</h2>
 
-<h3>5.1 Permutation Test</h3>
-<p>The permutation test shuffles the trade sequence {N_PERMUTATIONS} times to build a null distribution of Sharpe ratios. The observed Sharpe is compared against this null to compute an empirical p-value.</p>
+<h3>5.1 Mean Return Test</h3>
+<p>Net returns per trade are centered to impose the null hypothesis of no positive mean return, then resampled in blocks 10,000 times. The adjusted p-value corrects for the {N_TRIALS} parameter set(s) evaluated on the same data. At least 30 trades are required.</p>
 <table>
 <tr><th>Metric</th><th>Value</th></tr>
-<tr><td>Observed Sharpe</td><td>{OBSERVED_SHARPE}</td></tr>
-<tr><td>Empirical p-value</td><td>{P_VALUE}</td></tr>
-<tr><td>Null Distribution Mean</td><td>{NULL_MEAN}</td></tr>
-<tr><td>Null Distribution Std</td><td>{NULL_STD}</td></tr>
+<tr><td>Trades</td><td>{OBSERVATIONS}</td></tr>
+<tr><td>Observed Sharpe (per trade)</td><td>{OBSERVED_SHARPE}</td></tr>
+<tr><td>95% interval for the Sharpe</td><td>{SHARPE_CI}</td></tr>
+<tr><td>95% interval for the mean return</td><td>{MEAN_CI}</td></tr>
+<tr><td>p-value</td><td>{P_VALUE}</td></tr>
+<tr><td>Adjusted p-value</td><td>{ADJUSTED_P_VALUE}</td></tr>
+<tr><td>Value at Risk per trade (95%)</td><td>{VAR_95}</td></tr>
+<tr><td>Expected Shortfall per trade (95%)</td><td>{ES_95}</td></tr>
 </table>
 <div class="chart" id="chart-permutation"></div>
 {PERMUTATION_SCRIPT}
 
 <h3>5.2 Monte Carlo Equity</h3>
-<p>1,000 bootstrapped equity curves were generated by resampling the return sequence. Confidence bands (95% and 99%) are plotted around the observed equity curve.</p>
+<p>1,000 bootstrapped equity curves were generated by resampling the returns in blocks. Pointwise bands (95% and 99%) are plotted around the observed equity curve.</p>
 <div class="chart" id="chart-mc-equity"></div>
 {MC_EQUITY_SCRIPT}
 
-<h3>5.3 Out-of-Sample Test</h3>
+<h3>5.3 Chronological Holdout</h3>
+<p>{HOLDOUT_SUMMARY}</p>
 <table>
-<tr><th>Set</th><th>Sharpe</th><th>PnL</th></tr>
-<tr><td>Training (70% of markets)</td><td>{TRAIN_SHARPE}</td><td>${TRAIN_PNL}</td></tr>
-<tr><td>Test (30% of markets)</td><td>{TEST_SHARPE}</td><td>${TEST_PNL}</td></tr>
+<tr><th>Period</th><th>Sharpe</th><th>PnL</th></tr>
+<tr><td>Before the cut</td><td>{TRAIN_SHARPE}</td><td>{TRAIN_PNL}</td></tr>
+<tr><td>After the cut</td><td>{TEST_SHARPE}</td><td>{TEST_PNL}</td></tr>
 <tr><td><strong>Drop</strong></td><td><strong>{SHARPE_DROP}</strong></td><td></td></tr>
 </table>
 </div>
@@ -318,7 +327,8 @@ li {{ margin: 4px 0; }}
 <div class="chart" id="chart-heatmap"></div>
 {HEATMAP_SCRIPT}
 
-<h3>6.3 Optimal Parameters</h3>
+<h3>6.3 Best In-Sample Parameters</h3>
+<p>Selected on the same data they are measured on: an upper bound, not an expected result.</p>
 <table>
 <tr><th>Parameter</th><th>Optimal Value</th></tr>
 {OPTIMAL_PARAMS_ROWS}
@@ -336,7 +346,7 @@ li {{ margin: 4px 0; }}
 <h3>7.2 Spread Analysis</h3>
 <p>Average spread across selected markets: {AVG_SPREAD}%. Tight spreads indicate competitive market-making and lower execution costs.</p>
 
-<h3>7.3 Performance by Category</h3>
+<h3>7.3 Market Profile by Category</h3>
 <table>
 <tr><th>Category</th><th>Markets</th><th>Avg Score</th><th>Avg Spread</th><th>Avg Volume</th></tr>
 {CATEGORY_PERF_ROWS}
@@ -357,9 +367,8 @@ li {{ margin: 4px 0; }}
 
 <h3>8.2 Risk Events</h3>
 <ul>
-    <li><strong>Worst Day:</strong> {WORST_DAY}%</li>
+    <li><strong>Maximum Drawdown:</strong> {MAX_DRAWDOWN}%</li>
     <li><strong>Worst Trade:</strong> {WORST_TRADE}</li>
-    <li><strong>Max Concentration:</strong> {MAX_CONCENTRATION}% in a single market</li>
 </ul>
 
 <h3>8.3 Exposure Limits by Category</h3>
@@ -378,33 +387,24 @@ li {{ margin: 4px 0; }}
 
 <h3>9.1 Summary of Findings</h3>
 <ul>
-    <li>The multi-factor strategy (Wick-Fishing + sentiment + Monte Carlo) demonstrates <strong>positive expected value</strong> with a Sharpe ratio of <strong>{SHARPE_RATIO}</strong>.</li>
-    <li>Liquidity-weighted market selection effectively filters out illiquid markets, focusing capital on venues with sufficient depth.</li>
-    <li>The permutation test p-value (<strong>{P_VALUE}</strong>) confirms the strategy outperforms random trading at statistically significant levels.</li>
-    <li>Out-of-sample testing shows minimal Sharpe degradation (<strong>{SHARPE_DROP}</strong>), indicating low overfitting.</li>
+{FINDINGS}
 </ul>
 
 <h3>9.2 Production Viability</h3>
-<p>The strategy is <strong>viable for production deployment</strong> subject to the following conditions:</p>
-<ul>
-    <li>Initial capital: $10,000 USDC minimum.</li>
-    <li>Conservative parameters: min_edge=0.05, kelly_fraction=0.25, max_position=3%.</li>
-    <li>Dry-run period of at least 2 weeks before live capital.</li>
-    <li>Continuous monitoring of Sharpe ratio and drawdown against backtest benchmarks.</li>
-</ul>
+<p>{VIABILITY}</p>
 
-<h3>9.3 Recommended Parameters</h3>
+<h3>9.3 Default Parameters</h3>
 <table>
-<tr><th>Parameter</th><th>Recommended Value</th></tr>
+<tr><th>Parameter</th><th>Value</th></tr>
 {RECOMMENDED_PARAMS_ROWS}
 </table>
 
 <h3>9.4 Limitations &amp; Next Steps</h3>
 <ul>
-    <li><strong>Slippage:</strong> Simulated trades assume mid-price execution; real slippage may reduce returns.</li>
-    <li><strong>Sentiment:</strong> FinBERT simulation uses category baselines; real news sentiment requires live NLP pipeline.</li>
+    <li><strong>Slippage:</strong> Fills use the stored best bid and ask, or the mid price when they are missing ({MID_FILLS} trades). Depth beyond the best level and latency are not modelled.</li>
+    <li><strong>Sentiment:</strong> Point-in-time news is not stored, so sentiment cannot be backtested.</li>
     <li><strong>Regime Change:</strong> Market microstructure may shift; periodic recalibration of weights is essential.</li>
-    <li><strong>Next Steps:</strong> Deploy with dry-run mode, implement live FinBERT, add on-chain data signals, extend to multi-asset optimization.</li>
+    <li><strong>Next Steps:</strong> Collect order book history, repeat the holdout and compare against simple benchmarks before any use.</li>
 </ul>
 </div>
 
@@ -524,7 +524,8 @@ class WhitepaperGenerator:
 
         ctx["GENERATED_AT"] = data.generated_at
         ctx["BOT_VERSION"] = data.bot_version
-        ctx["ANALYSIS_PERIOD"] = "Current market snapshot (synthetic backtest)"
+        ctx["ANALYSIS_PERIOD"] = self._composition(bt)
+        ctx.update(self._evidence_context(bt, rr))
 
         pnl = float(bt.net_pnl)
         ctx["NET_PNL"] = f"{pnl:+,.2f}" if abs(pnl) < 1e9 else "0.00"
@@ -534,7 +535,7 @@ class WhitepaperGenerator:
         ctx["CALMAR_RATIO"] = f"{bt.calmar_ratio:.2f}"
         ctx["MAX_DRAWDOWN"] = f"{float(bt.max_drawdown_pct):.1f}"
         ctx["WIN_RATE"] = f"{bt.win_rate * 100:.1f}"
-        ctx["PROFIT_FACTOR"] = f"{bt.profit_factor:.2f}"
+        ctx["PROFIT_FACTOR"] = f"{bt.profit_factor:.2f}" if math.isfinite(bt.profit_factor) else "N/A (no losing trades)"
         ctx["TOTAL_TRADES"] = str(bt.total_trades)
         ctx["TOTAL_RETURN"] = f"{float(bt.total_return_pct):.1f}"
 
@@ -555,22 +556,9 @@ class WhitepaperGenerator:
         ctx["DRAWDOWN_SCRIPT"] = self._build_drawdown_chart(bt)
         ctx["RETURN_DIST_SCRIPT"] = self._build_return_distribution_chart(bt)
 
-        ctx["N_PERMUTATIONS"] = "10,000"
-        ctx["OBSERVED_SHARPE"] = f"{bt.sharpe_ratio:.4f}" if rr else "N/A"
-        ctx["P_VALUE"] = f"{rr.permutation_p_value:.6f}" if rr else "N/A"
-        null_mean = float(np.mean(rr.permutation_sharpe_null)) if rr and rr.permutation_sharpe_null else 0
-        null_std = float(np.std(rr.permutation_sharpe_null)) if rr and rr.permutation_sharpe_null else 0
-        ctx["NULL_MEAN"] = f"{null_mean:.4f}"
-        ctx["NULL_STD"] = f"{null_std:.4f}"
         ctx["PERMUTATION_SCRIPT"] = self._build_permutation_chart(rr) if rr else ""
 
         ctx["MC_EQUITY_SCRIPT"] = self._build_mc_equity_chart(rr, bt) if rr else ""
-
-        ctx["TRAIN_SHARPE"] = f"{rr.train_sharpe:.4f}" if rr else "N/A"
-        ctx["TEST_SHARPE"] = f"{rr.test_sharpe:.4f}" if rr else "N/A"
-        ctx["TRAIN_PNL"] = f"{float(rr.train_pnl):+,.2f}" if rr else "0.00"
-        ctx["TEST_PNL"] = f"{float(rr.test_pnl):+,.2f}" if rr else "0.00"
-        ctx["SHARPE_DROP"] = f"{rr.sharpe_drop:.4f}" if rr else "N/A"
 
         ctx["N_COMBINATIONS"] = str(len(sr.all_results)) if sr else "0"
         ctx["HEATMAP_SCRIPT"] = self._build_heatmap_chart(sr) if sr else ""
@@ -587,10 +575,6 @@ class WhitepaperGenerator:
 
         ctx["CATEGORY_PERF_ROWS"] = self._build_category_perf_rows(data.markets)
 
-        ctx["WORST_DAY"] = f"{-abs(float(bt.max_drawdown_pct)):.1f}"
-        ctx["WORST_TRADE"] = f"${-abs(float(bt.max_drawdown_pct)):.2f}"
-        ctx["MAX_CONCENTRATION"] = "100.0"
-
         ctx["RECOMMENDED_PARAMS_ROWS"] = self._build_recommended_params_rows(sr)
 
         plotly_config = self._build_plotly_config()
@@ -598,8 +582,79 @@ class WhitepaperGenerator:
 
         return ctx
 
+    @staticmethod
+    def _composition(bt: BacktestResults) -> str:
+        """Provenance of the simulated trades; mixed data is never historical."""
+        labels = {
+            "historical": "HISTORICAL — replay of observed prices",
+            "synthetic": "SYNTHETIC — random prices, no evidence about real markets",
+            "mixed": "MIXED — observed and random prices, not a historical result",
+        }
+        label = labels.get(bt.data_source, "No price data")
+        return f"{label} ({bt.historical_trades} historical and {bt.synthetic_trades} synthetic trades)"
+
+    def _evidence_context(self, bt: BacktestResults, rr: Optional[RobustnessResults]) -> dict[str, str]:
+        """Statements derived from the results, never fixed conclusions."""
+        rr = rr or RobustnessResults()
+        missing = "Insufficient data"
+
+        def number(value: Any, spec: str = ".4f") -> str:
+            return missing if value is None else format(float(value), spec)
+
+        def interval(value: Optional[tuple[float, float]]) -> str:
+            return missing if value is None else f"{value[0]:.4f} to {value[1]:.4f}"
+
+        p_value = rr.adjusted_p_value
+        significant = p_value is not None and p_value < 0.05
+        if p_value is None:
+            test = f"Insufficient data: {rr.observations} trades, at least 30 required."
+        elif significant:
+            test = f"The mean return is positive at the 5% level after correction (p = {p_value:.4f})."
+        else:
+            test = f"No evidence of a positive mean return (adjusted p = {p_value:.4f})."
+        if rr.holdout_status == "available":
+            holdout = f"Fixed parameters before and after {rr.holdout_cut}, on observed prices only."
+        else:
+            holdout = "Insufficient observed price history for a chronological holdout."
+
+        historical = bt.data_source == "historical"
+        if historical and significant and rr.holdout_status == "available" and (rr.test_pnl or 0) > 0:
+            viability = "The evidence justifies prospective paper trading. It does not demonstrate future profitability."
+        else:
+            viability = "<strong>Not supported by this evidence.</strong> Do not commit capital based on this report."
+        findings = [
+            f"Data: {self._composition(bt)}.",
+            f"Net result: {float(bt.net_pnl):+,.2f} USD over {bt.total_trades} simulated trades.",
+            test, holdout,
+        ]
+        return {
+            "DATA_COMPOSITION": self._composition(bt),
+            "ROBUSTNESS_SUMMARY": test,
+            "FINDINGS": "\n".join(f"    <li>{item}</li>" for item in findings),
+            "VIABILITY": viability,
+            "HOLDOUT_SUMMARY": holdout,
+            "OBSERVATIONS": str(rr.observations),
+            "N_TRIALS": str(rr.n_trials),
+            "OBSERVED_SHARPE": number(rr.observed_sharpe),
+            "SHARPE_CI": interval(rr.sharpe_ci95),
+            "MEAN_CI": interval(rr.mean_ci95),
+            "P_VALUE": number(rr.p_value),
+            "ADJUSTED_P_VALUE": number(p_value),
+            "VAR_95": number(rr.value_at_risk_95, ".2%"),
+            "ES_95": number(rr.expected_shortfall_95, ".2%"),
+            "TRAIN_SHARPE": number(rr.train_sharpe),
+            "TEST_SHARPE": number(rr.test_sharpe),
+            "TRAIN_PNL": number(rr.train_pnl, "+,.2f"),
+            "TEST_PNL": number(rr.test_pnl, "+,.2f"),
+            "SHARPE_DROP": number(rr.sharpe_drop),
+            "WORST_TRADE": f"{float(min(bt.trade_pnls)):+,.2f} USD" if bt.trade_pnls else missing,
+            "MID_FILLS": str(bt.mid_price_fills),
+            "FEE_RATE": str(bt.params_used.get("fee_rate", DEFAULT_PARAMS["fee_rate"])),
+        }
+
     def _empty_context(self) -> dict[str, str]:
         return {
+            **self._evidence_context(BacktestResults(), None),
             "GENERATED_AT": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "BOT_VERSION": "1.0.0",
             "ANALYSIS_PERIOD": "N/A",
@@ -623,27 +678,14 @@ class WhitepaperGenerator:
             "EQUITY_CURVE_SCRIPT": "",
             "DRAWDOWN_SCRIPT": "",
             "RETURN_DIST_SCRIPT": "",
-            "N_PERMUTATIONS": "0",
-            "OBSERVED_SHARPE": "N/A",
-            "P_VALUE": "N/A",
-            "NULL_MEAN": "N/A",
-            "NULL_STD": "N/A",
             "PERMUTATION_SCRIPT": "",
             "MC_EQUITY_SCRIPT": "",
-            "TRAIN_SHARPE": "N/A",
-            "TEST_SHARPE": "N/A",
-            "TRAIN_PNL": "0.00",
-            "TEST_PNL": "0.00",
-            "SHARPE_DROP": "N/A",
             "N_COMBINATIONS": "0",
             "HEATMAP_SCRIPT": "",
             "OPTIMAL_PARAMS_ROWS": "<tr><td>N/A</td><td>N/A</td></tr>",
             "LIQUIDITY_PERF_SCRIPT": "",
             "AVG_SPREAD": "0.0",
             "CATEGORY_PERF_ROWS": "<tr><td>N/A</td><td>0</td><td>0.0</td><td>0.0</td><td>$0</td></tr>",
-            "WORST_DAY": "0.0",
-            "WORST_TRADE": "$0.00",
-            "MAX_CONCENTRATION": "0.0",
             "RECOMMENDED_PARAMS_ROWS": "<tr><td>N/A</td><td>N/A</td></tr>",
             "PLOTLY_CONFIG": "",
         }
@@ -656,8 +698,8 @@ class WhitepaperGenerator:
             score = f"{m.liquidity_score:.4f}"
             vol = f"${float(m.market.volume_num):,.0f}"
             rows.append(
-                f"<tr><td>{i}</td><td>{m.market.question[:50]}...</td>"
-                f"<td><span class='tag tag-{m.market.category}'>{m.market.category}</span></td>"
+                f"<tr><td>{i}</td><td>{escape(m.market.question[:50])}...</td>"
+                f"<td><span class='tag'>{escape(m.market.category)}</span></td>"
                 f"<td>{score}</td><td>{spread}</td><td>{vol}</td></tr>"
             )
         if not rows:
@@ -788,7 +830,7 @@ class WhitepaperGenerator:
         )
 
     def _build_permutation_chart(self, rr: RobustnessResults) -> str:
-        if not rr.permutation_sharpe_null:
+        if not rr.sharpe_null:
             return ""
         return self._chart_div(
             "chart-permutation",
@@ -796,7 +838,7 @@ class WhitepaperGenerator:
                 "data": [
                     {
                         "type": "histogram",
-                        "x": rr.permutation_sharpe_null,
+                        "x": rr.sharpe_null,
                         "nbinsx": 50,
                         "marker": {"color": "#3498db", "opacity": 0.7},
                         "name": "Null Distribution",
@@ -811,7 +853,7 @@ class WhitepaperGenerator:
                     },
                 ],
                 "layout": {
-                    "title": "Permutation Test — Sharpe Null Distribution",
+                    "title": "Sharpe under the null hypothesis",
                     "xaxis": {"title": "Sharpe Ratio"},
                     "yaxis": {"title": "Frequency"},
                     "template": "plotly_white",
@@ -918,12 +960,8 @@ class WhitepaperGenerator:
             "w_wick": "0.40",
             "w_sentiment": "0.30",
             "w_montecarlo": "0.30",
-            "base_fee_pct": "0.2%",
+            "fee_rate": "0.05 (assumed)",
         }
-        if sr and sr.optimal_params:
-            for k in params:
-                if k in sr.optimal_params:
-                    params[k] = sr.optimal_params[k]
         rows = []
         for k, v in params.items():
             rows.append(f"<tr><td>{k}</td><td>{v}</td></tr>")
@@ -1234,8 +1272,8 @@ The strategy targets selected liquid markets using a multi-factor signal:
 </p>
 <ol>
     <li><strong>Wick-Fishing Detection:</strong> Analyzes order book snapshots for large orders that appear and disappear rapidly, indicating potential manipulation. Markets with high wick activity are deprioritized.</li>
-    <li><strong>Sentiment Analysis:</strong> Category-specific sentiment baselines (e.g., crypto markets lean positive). Combined with Monte Carlo simulations for probability estimation.</li>
-    <li><strong>Position Sizing:</strong> Fractional Kelly criterion (25% fraction) capped at 3% of balance per market. Polymarket base fee of 0.2% applied to all trades.</li>
+    <li><strong>Sentiment Analysis:</strong> FinBERT over current news. It is not backtested because point-in-time news is not stored.</li>
+    <li><strong>Position Sizing:</strong> Fractional Kelly criterion (25% fraction) capped at 3% of balance per market. Fees are assumed, not observed.</li>
 </ol>
 </div>
 

@@ -18,12 +18,14 @@ import math
 import os
 import random
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from statistics import stdev, StatisticsError
 from typing import Any
 
 import aiosqlite
+
+from src.analytics.statistics import mean_return_test
 
 logger = logging.getLogger("whitepaper")
 
@@ -32,9 +34,9 @@ SIZE_PRECISION = Decimal("0.01")
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "risk_free_rate": Decimal("0.0"),
-    "annual_factor": Decimal("252"),
+    "annual_factor": Decimal("365"),
     "target_return": Decimal("0.0"),
-    "permutation_samples": 10_000,
+    "significance_samples": 10_000,
     "sweep_min_edge": Decimal("0.01"),
     "sweep_max_edge": Decimal("0.10"),
     "sweep_min_kelly": Decimal("0.05"),
@@ -181,13 +183,18 @@ def compute_metrics(trades: list[dict]) -> dict[str, Decimal | int | str]:
     for t, pnl in zip(sorted_trades, trade_pnls):
         daily_pnl[t["timestamp"][:10]] += pnl
 
+    # Los días sin operaciones cuentan como cero: omitirlos inflaba el Sharpe.
     daily_returns: list[Decimal] = []
     if total_buy_usdc > 0:
+        first = date.fromisoformat(min(daily_pnl))
+        last = date.fromisoformat(max(daily_pnl))
         daily_returns = [
-            d_pnl / total_buy_usdc for d_pnl in daily_pnl.values()
+            daily_pnl.get((first + timedelta(days=i)).isoformat(), Decimal("0")) / total_buy_usdc
+            for i in range((last - first).days + 1)
         ]
 
-    annual_factor = Decimal("252")
+    # Los mercados de predicción operan todos los días del año.
+    annual_factor = Decimal("365")
     n_days = len(daily_returns)
 
     # Media diaria (Decimal)
@@ -211,7 +218,7 @@ def compute_metrics(trades: list[dict]) -> dict[str, Decimal | int | str]:
             sigma = 0.0
 
         if sigma > 0:
-            vol_ann = Decimal(str(round(sigma * math.sqrt(252), 10)))
+            vol_ann = Decimal(str(round(sigma * math.sqrt(365), 10)))
             volatility_annualized = vol_ann
             sharpe_ratio = (
                 (mean_daily * annual_factor) / vol_ann
@@ -228,7 +235,7 @@ def compute_metrics(trades: list[dict]) -> dict[str, Decimal | int | str]:
             if downside_sigma > 0:
                 sortino_ratio = (
                     (mean_daily * annual_factor)
-                    / Decimal(str(round(downside_sigma * math.sqrt(252), 10)))
+                    / Decimal(str(round(downside_sigma * math.sqrt(365), 10)))
                 )
 
     # Cuenta de trades
@@ -339,78 +346,29 @@ def compute_metrics(trades: list[dict]) -> dict[str, Decimal | int | str]:
     }
 
 
-def _shuffle_pnls(pnls: list[Decimal]) -> list[Decimal]:
-    """Baraja una lista de PnLs in-place y retorna la lista."""
-    random.shuffle(pnls)
-    return pnls
-
-
-def _sharpe_from_pnls(pnls: list[Decimal]) -> float:
-    """Calcula Sharpe ratio anualizado desde una secuencia de PnLs.
-
-    Retorna float (para uso en tests de permutación).
-    """
-    n = len(pnls)
-    if n < 2:
-        return 0.0
-    mean_p = float(sum(pnls, Decimal("0")) / Decimal(str(n)))
-    vals = [float(p) for p in pnls]
-    try:
-        sigma = stdev(vals)
-    except StatisticsError:
-        sigma = 0.0
-    if sigma == 0:
-        return 0.0
-    return mean_p / sigma * math.sqrt(252)
-
-
-def _total_pnl_from_pnls(pnls: list[Decimal]) -> float:
-    """Suma simple de PnLs como float (para test de permutación)."""
-    return float(sum(pnls, Decimal("0")))
-
-
-def permutation_test(
+def significance_test(
     pnls: list[Decimal],
-    observed_sharpe: float,
     n_samples: int = 10_000,
 ) -> dict[str, Any]:
-    """Prueba de significancia por permutación sobre la secuencia de PnLs.
+    """Prueba unilateral por bootstrap de bloques de que el PnL medio es positivo.
 
-    Baraja el orden de los PnLs n_samples veces, calcula la distribución
-    de Sharpe ratios y PnL total, y compara con el valor observado.
-
-    Returns
-    -------
-    dict con observed_sharpe, observed_pnl, p_value_sharpe, p_value_pnl,
-    sharpe_dist (list[float]), pnl_dist (list[float]), significant
-    (bool al 95%).
+    Sustituye a la permutación del orden de los PnL, que no contrastaba nada:
+    ni la media ni la desviación dependen del orden. Los ceros corresponden a
+    aperturas ya cerradas, no a resultados, y se excluyen de la muestra.
+    Con menos de 30 resultados no se calcula valor p.
     """
-    observed_pnl = _total_pnl_from_pnls(pnls)
-
-    sharpe_dist: list[float] = []
-    pnl_dist: list[float] = []
-
-    for _ in range(n_samples):
-        shuffled = _shuffle_pnls(pnls.copy())
-        sharpe_dist.append(_sharpe_from_pnls(shuffled))
-        pnl_dist.append(_total_pnl_from_pnls(shuffled))
-
-    # p-value: fracción de valores sintéticos >= valor observado
-    count_sharpe = sum(1 for s in sharpe_dist if s >= observed_sharpe)
-    count_pnl = sum(1 for p in pnl_dist if p >= observed_pnl)
-
-    p_value_sharpe = count_sharpe / n_samples
-    p_value_pnl = count_pnl / n_samples
-
+    outcomes = [float(p) for p in pnls if p != 0]
+    test = mean_return_test(outcomes, n_samples=n_samples)
+    p_value = test["p_value"]
     return {
-        "observed_sharpe": observed_sharpe,
-        "observed_pnl": observed_pnl,
-        "p_value_sharpe": p_value_sharpe,
-        "p_value_pnl": p_value_pnl,
-        "sharpe_dist": sharpe_dist,
-        "pnl_dist": pnl_dist,
-        "significant": p_value_sharpe < 0.05,
-        "n_samples": n_samples,
+        "observed_sharpe": test["observed_sharpe"],
+        "observed_pnl": sum(outcomes),
+        "observations": test["observations"],
+        "p_value": p_value,
+        "sharpe_ci95": test["sharpe_ci95"],
+        "sharpe_dist": test["sharpe_null"],
+        "significant": p_value is not None and p_value < 0.05,
+        "n_samples": n_samples if p_value is not None else 0,
     }
 
 
@@ -773,10 +731,10 @@ def generate_heatmap_time(trades: list[dict]) -> str:
     return py_offline.plot(fig, include_plotlyjs="cdn", output_type="div")
 
 
-def generate_permutation_histogram(
-    perm_result: dict[str, Any],
+def generate_significance_histogram(
+    test_result: dict[str, Any],
 ) -> str:
-    """Genera histograma de la distribución de Sharpe por permutación.
+    """Genera histograma de la distribución de Sharpe bajo la hipótesis nula.
 
     Returns
     -------
@@ -785,12 +743,12 @@ def generate_permutation_histogram(
     go = _get_plotly()
     py_offline = _get_plotly_offline()
 
-    sharpe_dist = perm_result.get("sharpe_dist", [])
-    observed = perm_result.get("observed_sharpe", 0.0)
-    significant = perm_result.get("significant", False)
+    sharpe_dist = test_result.get("sharpe_dist", [])
+    observed = test_result.get("observed_sharpe", 0.0)
+    significant = test_result.get("significant", False)
 
     if not sharpe_dist:
-        return "<p>No hay datos de permutación.</p>"
+        return "<p>Se requieren al menos 30 resultados para la prueba.</p>"
 
     fig = go.Figure()
     fig.add_trace(go.Histogram(
@@ -798,7 +756,7 @@ def generate_permutation_histogram(
         nbinsx=50,
         marker_color="#85c1e9",
         opacity=0.7,
-        name="Sharpe sintético",
+        name="Sharpe bajo la hipótesis nula",
     ))
     fig.add_vline(
         x=observed,
@@ -809,8 +767,8 @@ def generate_permutation_histogram(
     )
     fig.update_layout(
         title=(
-            "Prueba de Permutación — Distribución de Sharpe"
-            f" (p={perm_result.get('p_value_sharpe', 0):.4f})"
+            "Sharpe por operación bajo la hipótesis nula"
+            f" (p={test_result['p_value']:.4f})"
         ),
         xaxis_title="Sharpe Ratio",
         yaxis_title="Frecuencia",
@@ -999,7 +957,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <td class="metric-value {{ return_class }}">{{ return_pct }}</td>
             </tr>
             <tr>
-                <td class="metric-name">Ratio de Sharpe</td>
+                <td class="metric-name">Ratio de Sharpe (diario, anualizado a 365 días)</td>
                 <td class="metric-value {{ sharpe_class }}">{{ sharpe_ratio }}</td>
             </tr>
             <tr>
@@ -1095,23 +1053,22 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <!-- 4. ANÁLISIS DE ROBUSTEZ -->
     <div class="section">
         <h2>4. Análisis de Robustez</h2>
-        <h3>Prueba de Permutación (10,000 muestras)</h3>
+        <h3>Prueba del rendimiento medio</h3>
         <p>
-            La prueba baraja el orden de las {{ total_trades }} operaciones reales
-            para generar una distribución nula del Sharpe ratio.
-            Valor observado: <strong>{{ observed_sharpe }}</strong>
-            (p = {{ p_value_sharpe }}).
+            Bootstrap por bloques bajo la hipótesis de que el PnL medio no es
+            positivo, sobre {{ observations }} resultados.
+            Sharpe por operación, sin anualizar: <strong>{{ observed_sharpe }}</strong>
+            (p = {{ p_value }}). PnL total: <strong>{{ observed_pnl }}</strong>.
         </p>
         <p>
-            PnL total observado: <strong>{{ observed_pnl }}</strong>
-            (p = {{ p_value_pnl }}).
             {% if significant %}
-            El resultado es <strong>estadísticamente significativo</strong> al 95%.
+            Hay evidencia de un PnL medio positivo en esta muestra al 95%.
+            No garantiza resultados futuros.
             {% else %}
-            El resultado <strong>no es estadísticamente significativo</strong> al 95%.
+            <strong>No hay evidencia suficiente</strong> de un PnL medio positivo.
             {% endif %}
         </p>
-        <div class="chart-container">{{ permutation_histogram }}</div>
+        <div class="chart-container">{{ significance_histogram }}</div>
     </div>
 
     <!-- 5. ANÁLISIS DE SENSIBILIDAD -->
@@ -1183,7 +1140,7 @@ class WhitepaperGenerator:
     """Generador de whitepapers cuantitativos para el bot de Polymarket.
 
     Carga operaciones desde SQLite, calcula métricas financieras con Decimal,
-    ejecuta pruebas de robustez (permutación, barrido de parámetros) y
+    ejecuta pruebas de robustez (significancia, barrido de parámetros) y
     genera un documento HTML autónomo con gráficos Plotly interactivos.
     """
 
@@ -1279,7 +1236,7 @@ class WhitepaperGenerator:
             for row in rows
         ]
 
-    def _determine_verdict(self, metrics: dict) -> tuple[str, str]:
+    def _determine_verdict(self, metrics: dict, significant: bool) -> tuple[str, str]:
         """Determina veredicto y clase CSS según las métricas.
 
         Returns
@@ -1287,7 +1244,6 @@ class WhitepaperGenerator:
         (veredicto_texto, clase_css)
         """
         sharpe = metrics.get("sharpe_ratio", Decimal("0"))
-        win_rate = metrics.get("win_rate", Decimal("0"))
         net_pnl = metrics.get("net_pnl", Decimal("0"))
         total = metrics.get("total_trades", 0)
 
@@ -1297,9 +1253,9 @@ class WhitepaperGenerator:
                 "needs-improvement",
             )
 
-        if sharpe >= 1.0 and win_rate >= Decimal("0.50") and net_pnl > 0:
+        if significant and sharpe >= 1.0 and net_pnl > 0:
             return (
-                "VALIDADO — La estrategia muestra rendimiento positivo consistente",
+                "VALIDADO EN LA MUESTRA — Falta confirmarlo con paper trading prospectivo",
                 "validated",
             )
 
@@ -1386,7 +1342,11 @@ class WhitepaperGenerator:
             end_date = "N/A"
 
         # 4. Verdict
-        verdict, verdict_class = self._determine_verdict(metrics)
+        test_result = significance_test(
+            _compute_trade_pnls(sorted(trades, key=lambda x: x["timestamp"])),
+            n_samples=int(cfg.get("significance_samples", 10_000)),
+        )
+        verdict, verdict_class = self._determine_verdict(metrics, test_result["significant"])
 
         # 5. Generar gráficos
         logger.info("generando gráficos…")
@@ -1397,30 +1357,8 @@ class WhitepaperGenerator:
         size_vs_return = generate_size_vs_return_scatter(trades)
         heatmap_chart = generate_heatmap_time(trades)
 
-        # 6. Prueba de permutación
-        logger.info("ejecutando prueba de permutación…")
-        sorted_t = sorted(trades, key=lambda x: x["timestamp"])
-        trade_pnls = _compute_trade_pnls(sorted_t)
-        n_perm = int(cfg.get("permutation_samples", 10_000))
-
-        if len(trade_pnls) >= 5:
-            observed_sharpe = _sharpe_from_pnls(trade_pnls)
-            perm_result = permutation_test(
-                trade_pnls, observed_sharpe, n_samples=n_perm,
-            )
-            permutation_histogram = generate_permutation_histogram(perm_result)
-        else:
-            perm_result = {
-                "observed_sharpe": 0.0,
-                "observed_pnl": 0.0,
-                "p_value_sharpe": 1.0,
-                "p_value_pnl": 1.0,
-                "significant": False,
-                "n_samples": 0,
-            }
-            permutation_histogram = (
-                "<p>Mínimo 5 operaciones requeridas para permutación.</p>"
-            )
+        # 6. Prueba de significancia
+        significance_histogram = generate_significance_histogram(test_result)
 
         # 7. Barrido de parámetros
         logger.info("ejecutando barrido de parámetros…")
@@ -1443,7 +1381,7 @@ class WhitepaperGenerator:
 
         # 9. Conclusiones
         conclusions, capital_rec, improvements = self._generate_conclusions(
-            metrics, perm_result, cfg,
+            metrics, test_result, cfg,
         )
 
         # 10. Renderizar plantilla
@@ -1508,11 +1446,13 @@ class WhitepaperGenerator:
         return_class = "positive" if _return_pct >= 0 else "negative"
         sharpe_class = "positive" if _sharpe_ratio >= 1 else "negative"
 
-        observed_sharpe = f'{perm_result["observed_sharpe"]:.4f}'
-        observed_pnl = f'{perm_result["observed_pnl"]:.2f}'
-        p_value_sharpe = f'{perm_result["p_value_sharpe"]:.4f}'
-        p_value_pnl = f'{perm_result["p_value_pnl"]:.4f}'
-        significant = perm_result["significant"]
+        def figure(value: float | None) -> str:
+            return "datos insuficientes" if value is None else f"{value:.4f}"
+
+        observed_sharpe = figure(test_result["observed_sharpe"])
+        observed_pnl = f'{test_result["observed_pnl"]:.2f}'
+        p_value = figure(test_result["p_value"])
+        significant = test_result["significant"]
 
         circuit_breaker_text = (
             "Los circuit breakers integrados en el Módulo C (Ejecución) protegen "
@@ -1560,10 +1500,10 @@ class WhitepaperGenerator:
             heatmap_chart=heatmap_chart,
             observed_sharpe=observed_sharpe,
             observed_pnl=observed_pnl,
-            p_value_sharpe=p_value_sharpe,
-            p_value_pnl=p_value_pnl,
+            p_value=p_value,
+            observations=test_result["observations"],
             significant=significant,
-            permutation_histogram=permutation_histogram,
+            significance_histogram=significance_histogram,
             sweep_heatmap=sweep_heatmap,
             circuit_breaker_text=circuit_breaker_text,
             worst_days=worst_days,
@@ -1586,13 +1526,8 @@ class WhitepaperGenerator:
                 k: (str(v) if isinstance(v, Decimal) else v)
                 for k, v in metrics.items()
             },
-            "permutation": {
-                "observed_sharpe": perm_result["observed_sharpe"],
-                "observed_pnl": perm_result["observed_pnl"],
-                "p_value_sharpe": perm_result["p_value_sharpe"],
-                "p_value_pnl": perm_result["p_value_pnl"],
-                "significant": perm_result["significant"],
-                "n_samples": perm_result["n_samples"],
+            "significance": {
+                key: value for key, value in test_result.items() if key != "sharpe_dist"
             },
             "verdict": verdict,
         }
@@ -1608,7 +1543,7 @@ class WhitepaperGenerator:
     def _generate_conclusions(
         self,
         metrics: dict,
-        perm_result: dict[str, Any],
+        test_result: dict[str, Any],
         config: dict,
     ) -> tuple[str, str, list[str]]:
         """Genera conclusiones, recomendación de capital y áreas de mejora."""
@@ -1617,7 +1552,7 @@ class WhitepaperGenerator:
         win_rate = metrics.get("win_rate", Decimal("0"))
         total = metrics.get("total_trades", 0)
         max_dd = metrics.get("max_drawdown_pct", Decimal("0"))
-        significant = perm_result.get("significant", False)
+        significant = test_result.get("significant", False)
 
         if total < 5:
             conclusions = (
@@ -1679,29 +1614,27 @@ class WhitepaperGenerator:
 
         if significant:
             parts.append(
-                "La prueba de permutación confirma que los resultados son "
-                "estadísticamente significativos (p < 0.05), lo que sugiere "
-                "que la estrategia tiene valor predictivo real."
+                "Hay evidencia de un PnL medio positivo en esta muestra "
+                "(p < 0.05). No demuestra capacidad predictiva futura."
             )
         else:
             parts.append(
-                "La prueba de permutación no encontró significancia "
-                "estadística al 95%. Los resultados podrían deberse al azar."
+                "No hay evidencia estadística de un PnL medio positivo al "
+                "95%. El resultado puede deberse al azar."
             )
 
         conclusions = " ".join(parts)
 
         # Recomendación de capital
-        if net_pnl > 0 and sharpe >= Decimal("0.5"):
+        if significant and net_pnl > 0 and sharpe >= Decimal("0.5"):
             capital_rec = (
-                "Se sugiere un capital inicial de 500-1000 USDC en modo "
-                "conservador (fracción Kelly del 12.5%). Aumentar gradualmente "
-                "según la consistencia de los resultados."
+                "Repetir la estrategia en paper trading prospectivo antes de "
+                "considerar capital. Este documento no autoriza operar en real."
             )
         else:
             capital_rec = (
-                "No se recomienda capital live hasta mejorar las métricas. "
-                "Continuar en backtest con datos históricos adicionales."
+                "No comprometer capital. Continuar con datos históricos "
+                "adicionales y paper trading."
             )
 
         # Áreas de mejora
@@ -1868,7 +1801,7 @@ async def _test_generate() -> None:
         "ev_threshold": Decimal("0.03"),
         "kelly_fraction": Decimal("0.25"),
         "sweep_steps": 6,
-        "permutation_samples": 500,
+        "significance_samples": 500,
     }
 
     output_path = os.path.join(tmpdir, "test_whitepaper.html")
@@ -1897,7 +1830,7 @@ async def _test_generate() -> None:
     with open(json_path, "r") as f:
         data = json.load(f)
     assert "metrics" in data
-    assert "permutation" in data
+    assert "significance" in data
 
     logger.info("=== PRUEBA EXITOSA ===")
     logger.info("HTML: %s", result)
