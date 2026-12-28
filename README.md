@@ -129,6 +129,32 @@ vercel --prod
 See [`WEB_DEPLOYMENT.md`](WEB_DEPLOYMENT.md) for architecture, validation, and
 the operational limits that keep live trading on an always-on host.
 
+### Background market alerts (Node.js 22+)
+
+In **Vigilancia**, save your thresholds, expand **Vigilar con el navegador cerrado**
+and download the rules. Keep the file outside the public web directory. Only
+condition IDs and thresholds are exported. Run from the repository root on an
+always-on machine, using the actual path to the download.
+
+```bash
+npm run watch:markets -- ~/Downloads/pele-watch.json --once
+npm run watch:markets -- ~/Downloads/pele-watch.json
+```
+
+The first observation establishes a baseline. The continuous process polls Gamma
+by condition ID every five minutes after each cycle, including markets outside the
+dashboard sample. It writes a private JSON checkpoint beside the file with the
+suffix `.state`. Use one process per file. Stop with Ctrl+C. Replace the export
+and restart to apply changes. Browser history and monitor history are independent.
+
+Alerts go to stdout by default. For Telegram, inject both `PELE_TELEGRAM_TOKEN`
+and `PELE_TELEGRAM_CHAT_ID` through the host's secret manager before starting.
+Never put credentials in the exported file or frontend. Failed deliveries leave
+the baseline unchanged for the next check. Transient crossings between checks
+may be missed. A crash before checkpointing may repeat an alert. The monitor
+does not place orders. On networks requiring an environment proxy, use Node
+24.5+ with `NODE_USE_ENV_PROXY=1`.
+
 ### CLI
 
 The CLI is available as `scripts/entry_point.py` (aliased as `pele`):

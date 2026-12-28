@@ -43,7 +43,15 @@
     return { ...record, snapshot: current, checkedAt, events: events.slice(0, 20) };
   }
 
-  const watch = { thresholds, evaluate };
+  function exportRules(records) {
+    const markets = Array.from(records, record => {
+      if (!/^0x[0-9a-f]{64}$/i.test(record.id)) throw new Error("Identificador de mercado no compatible");
+      return { id: record.id.toLowerCase(), rules: thresholds(record.rules) };
+    });
+    return { version: 1, markets };
+  }
+
+  const watch = { thresholds, evaluate, exportRules };
   if (typeof module !== "undefined" && module.exports) module.exports = watch;
   root.PeleWatch = watch;
 })(globalThis);

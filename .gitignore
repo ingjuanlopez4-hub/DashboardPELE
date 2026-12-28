@@ -54,3 +54,6 @@ Thumbs.db
 whitepaper.html
 whitepaper.json
 pele-dashboard.png
+
+# Private watch lists and monitor checkpoints
+pele-watch*.json*

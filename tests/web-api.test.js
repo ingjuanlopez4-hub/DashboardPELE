@@ -413,3 +413,51 @@ test("watch caps history and deduplicates events for the same source reading", (
   assert.equal(events[0].fingerprint, "0");
   assert.deepEqual(watch.evaluate({ ...updated, snapshot: record.snapshot }, current, "t2").events, updated.events);
 });
+
+const { parseConfig, readMarkets, checkMarket, notifier } = require("../scripts/watch_markets");
+const watchId = "0x" + "a".repeat(64);
+const watchConfig = { id: watchId, rules: { price: 2, activity: 70, spread: 5 } };
+
+test("monitor exports identifiers and saved rules only and rejects malformed inputs", () => {
+  const config = watch.exportRules([{ ...watchConfig, events: ["private"], question: "private" }]);
+  assert.deepEqual(parseConfig(config), [watchConfig]);
+  assert.throws(() => parseConfig({ version: 1, markets: [watchConfig, watchConfig] }));
+  assert.throws(() => parseConfig({ version: 1, markets: [{ id: watchId, rules: {} }] }));
+  assert.throws(() => watch.exportRules([{ id: "bad" }]));
+});
+
+test("monitor requests specific markets and checks identity before evaluation", async () => {
+  const other = "0x" + "b".repeat(64);
+  const rows = await readMarkets([watchConfig, { id: other }], async url => {
+    assert.deepEqual(url.searchParams.getAll("condition_ids"), [watchId, other]);
+    return Response.json([{ ...RAW_MARKET, conditionId: other }]);
+  });
+  assert.equal(rows.has(watchId), false);
+  await assert.rejects(checkMarket(watchConfig, null, rows.get(other), assert.fail), /sin lectura/);
+});
+
+test("monitor establishes a baseline, reports a crossing once and resumes from JSON", async () => {
+  const raw = { ...RAW_MARKET, conditionId: watchId };
+  const initial = await checkMarket(watchConfig, null, raw, assert.fail);
+  const next = { ...raw, outcomePrices: "[0.65,0.35]", updatedAt: "2026-07-26T12:35:00Z" };
+  const messages = [];
+  const saved = await checkMarket(watchConfig, initial, next, message => messages.push(message));
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /\+2 pp/);
+  await checkMarket(watchConfig, JSON.parse(JSON.stringify(saved)), next, assert.fail);
+  assert.equal(initial.events.length, 0);
+});
+
+test("Telegram requires both settings and does not expose credentials on failure", async () => {
+  const env = { PELE_TELEGRAM_TOKEN: "secret", PELE_TELEGRAM_CHAT_ID: "123" };
+  assert.throws(() => notifier({ PELE_TELEGRAM_TOKEN: "secret" }));
+  const send = notifier(env, async url => { throw new Error(url); });
+  await assert.rejects(send("message"), { message: "Telegram no confirmó la entrega." });
+  let payload;
+  await notifier(env, async (_, options) => {
+    payload = JSON.parse(options.body);
+    return Response.json({ ok: true });
+  })("sample");
+  assert.equal(payload.chat_id, "123");
+  assert.equal(payload.text, "sample");
+});

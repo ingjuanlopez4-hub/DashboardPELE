@@ -166,7 +166,24 @@ function createWatch(key, record) {
   return item;
 }
 
+const watchExport = document.querySelector("#watch-export");
+watchExport.querySelector("button").addEventListener("click", () => {
+  const output = watchExport.querySelector("output");
+  try {
+    const config = PeleWatch.exportRules(state.alerts.values());
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2)], { type: "application/json" }));
+    link.download = "pele-watch.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    output.textContent = "Descarga solicitada. El monitor se inicia en tu equipo.";
+  } catch (error) {
+    output.textContent = "No se pudo exportar. " + error.message;
+  }
+});
+
 function renderWatches() {
+  watchExport.hidden = !state.alerts.size;
   const desk = document.querySelector("#alert-events");
   const loaded = new Set(state.markets.map(marketKey));
   document.querySelector("#watch-empty").hidden = state.alerts.size > 0;

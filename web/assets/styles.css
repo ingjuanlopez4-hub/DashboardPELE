@@ -393,3 +393,9 @@ footer a { color: var(--paper-light); }
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
   .trace-live { stroke-dashoffset: 0; }
 }
+
+#watch-export { padding: 1rem; margin-bottom: 1rem; border: 1px solid var(--paper); overflow-wrap: anywhere; }
+#watch-export summary { cursor: pointer; font-weight: 700; }
+#watch-export code { display: block; padding: .8rem; background: var(--ink); }
+#watch-export button { min-height: 44px; padding: .6rem 1rem; background: var(--paper-light); border: none; color: var(--ink); font-weight: 700; }
+#watch-export output { display: block; margin-top: .5rem; }
