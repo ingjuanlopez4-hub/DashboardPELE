@@ -5,7 +5,7 @@ Lee `PROGRESS.md` y `docs/TASKS.md` antes de empezar. `PELE_MASTER_PROMPT.md` co
 ## Reglas que no se negocian
 
 - Todo es simulado salvo `DRY_RUN=false` explícito. Nunca lo actives ni conectes una billetera sin autorización.
-- `main` se despliega solo en producción (dos proyectos de Vercel). Trabaja en una rama; no hagas merge sin permiso.
+- `main` se despliega solo en producción (web oficial: `dashboard-pele.vercel.app`). Trabaja en una rama; no hagas merge sin permiso.
 - Un dato ausente es `null` con su motivo. Nunca cero, ni un valor supuesto sin etiquetar.
 - El ask ya contiene el spread: no lo restes otra vez.
 - No presentes datos sintéticos o simulados como rendimiento histórico.

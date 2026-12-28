@@ -1,6 +1,6 @@
 # Progreso
 
-**Fecha:** 2026-12-28 · **Rama:** `claude/affectionate-dirac-rwy185` (sin fusionar)
+**Fecha:** 2026-12-28 · **Rama:** `claude/affectionate-dirac-rwy185`, fusionada en `main` hasta `df901e1`
 
 - **Objetivo actual:** que las cifras y decisiones de PELE sean correctas y verificables.
 - **Fase activa:** P0 (integridad financiera) cerrada en simulación, incluido el bot. Quedan fallos del modo real, que no se usa. Fases 4 y 11 hechas.

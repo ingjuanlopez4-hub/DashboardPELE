@@ -6,7 +6,7 @@
 
 La persona responsable debe decidir:
 
-- si se fusiona la rama, lo que publica en producción;
+- cuándo fusionar cada rama, lo que publica en producción;
 - el proveedor de PostgreSQL (T-20);
 - si aporta una clave de OpenAI (T-30);
-- qué hacer con `dashboard-pele.vercel.app`, que sirve una versión antigua (`docs/DEPLOYMENT.md`).
+- cuándo borrar en Vercel los proyectos duplicados (`docs/DEPLOYMENT.md`).

@@ -22,7 +22,7 @@ Base: `1b570c0`. Estado: C = corregido y probado, A = abierto.
 | A-16 | P1 | No existe ningún modelo de probabilidad validado | A |
 | A-17 | P2 | Backtest por mercados en serie, no como cartera simultánea | C |
 | A-18 | P2 | La volatilidad derivada del spread es arbitraria | C |
-| A-19 | P2 | Dos proyectos de Vercel publican la misma rama | A |
+| A-19 | P2 | Tres proyectos de Vercel publican la misma rama; se conserva `dashboard-pele` y falta borrar los otros dos | A |
 
 ## Segunda revisión: el bot (2026-12-28)
 
