@@ -159,9 +159,9 @@ class TestShouldCrossSpread:
             probability=Decimal("0.90"),  # Lower fee
             spread_pct=Decimal("0.5"),
         )
-        # At 50%, fee ≈ 1.56% which is higher than at 90% (fee ≈ 0.09%)
-        # Fee at 0.5: C * 0.25 * (0.5 * 0.5)^2 = 0.0156 = 1.56%
-        # Total cost at 0.5: 1.56% + 0.5% = 2.06%
+        # At 50%, fee = 1.25% which is higher than at 90% (0.45%)
+        # Fee at 0.5: 0.05 * 0.5 * 0.5 = 0.0125 = 1.25%
+        # Total cost at 0.5: 1.25% + 0.5% = 1.75%
         # Edge 4% > 2.06% → should cross at 50%
         # Fee at 0.9: C * 0.25 * (0.9 * 0.1)^2 = 0.0009 = 0.09%
         # Total cost at 0.9: 0.09% + 0.5% = 0.59%

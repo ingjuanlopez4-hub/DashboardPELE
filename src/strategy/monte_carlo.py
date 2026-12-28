@@ -19,7 +19,7 @@ import math
 import time
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any
 
 import numpy as np
@@ -174,23 +174,21 @@ class MonteCarloSimulator:
         # Mark this asset as updated now
         self._last_run_time[asset_id] = time.time()
 
-        mc_prob = Decimal(str(mean_p))
-        mc_prob = max(Decimal("0.001"), min(mc_prob, Decimal("0.999")))
-        mc_prob = mc_prob.quantize(tick_size, rounding=ROUND_HALF_UP)
-
-        ev = mc_prob - current_price
-
         logger.info(
-            "MC simulation complete: asset=%s paths=%d days=%.1f sigma=%.2f prob=%s",
+            "MC simulation complete: asset=%s paths=%d days=%.1f sigma=%.2f mean=%.4f",
             asset_id[:8] if asset_id else "?", self.n_paths,
-            float(days_to_expiry), sigma_f, mc_prob,
+            float(days_to_expiry), sigma_f, mean_p,
         )
 
+        # The paths keep the market price on average by construction, so the
+        # distance between their mean and the price is sampling noise. It used
+        # to vote for a direction; the simulation only measures dispersion.
         return {
-            "score": mc_prob,
-            "probability": mc_prob,
-            "ev": ev.quantize(tick_size, rounding=ROUND_HALF_UP),
+            "score": current_price,
+            "probability": current_price,
+            "ev": Decimal("0"),
             "details": {
+                "mean_p": round(mean_p, 6),
                 "sigma": str(volatility),
                 "days_to_expiry": str(days_to_expiry),
                 "T_years": round(T, 6),

@@ -4,10 +4,10 @@ Maker Policy — Maker-first execution strategy for Polymarket CLOB.
 Implements the "maker, never taker" philosophy for Polymarket 2026:
   - Always place limit orders at best_bid + 1 tick (improving the bid).
   - If order doesn't fill within maker_timeout_seconds, cancel and re-evaluate.
-  - Only cross the spread (take liquidity) when edge > 0.0156 + spread_pct.
+  - Only cross the spread (take liquidity) when edge > fee + spread_pct.
   - Maker orders qualify for rebates and pay zero taker fees.
 
-The dynamic taker fee at 50% probability is ~1.56%, making it uneconomical
+The dynamic taker fee at 50% probability is ~1.25%, making it uneconomical
 to take liquidity for small edges. Maker rebates make even zero-spread
 trades profitable for market makers.
 
@@ -190,7 +190,9 @@ class MakerPolicy:
         dict with keys: success, order_id, status, maker_price, latency_ms
         """
         side = "BUY" if order_data.get("side") == 0 else "SELL"
-        size = Decimal(str(order_data.get("makerAmount", "0"))) / Decimal(10 ** 6)  # Convert from wei
+        # The maker gives USDC and takes contracts when buying, and the opposite
+        # when selling. The limit price is the ratio between both amounts.
+        contracts = int(order_data.get("takerAmount" if side == "BUY" else "makerAmount", 0))
 
         ts = tick_size or self._tick_size
 
@@ -204,16 +206,12 @@ class MakerPolicy:
 
         logger.info(
             "Maker order: side=%s size=%s maker_price=%s (best_bid=%s best_ask=%s)",
-            side, size, maker_price, best_bid, best_ask,
+            side, Decimal(contracts) / Decimal(10 ** 6), maker_price, best_bid, best_ask,
         )
 
         # Update order_data with maker price
         maker_order = dict(order_data)
-        price_wei = int(maker_price * Decimal(10 ** 6))
-        if side == "BUY":
-            maker_order["makerAmount"] = int(size * Decimal(10 ** 6) * price_wei // (10 ** 6))
-        else:
-            maker_order["takerAmount"] = price_wei
+        maker_order["makerAmount" if side == "BUY" else "takerAmount"] = int(contracts * maker_price)
 
         # Place limit order
         if self._place_limit_cb:

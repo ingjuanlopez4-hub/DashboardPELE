@@ -377,6 +377,7 @@ class SignalWeightsManager:
         self,
         signals: dict[str, dict[str, Any]],
         market_type: str,
+        market_price: Decimal,
     ) -> dict[str, Any]:
         """Compute the aggregate signal from all sources given current weights.
 
@@ -385,17 +386,20 @@ class SignalWeightsManager:
         signals : dict
             Dict of signal source -> signal result dict.
             Each result dict must have at least: direction (UP/DOWN/NEUTRAL/BUY_YES/BUY_NO/SELL_YES/SELL_NO)
-            and optionally: score (Decimal), confidence (Decimal), ev (Decimal).
+            and optionally: probability (Decimal), confidence (Decimal). A source
+            without a probability agrees with the market.
         market_type : str
             Market type classification.
+        market_price : Decimal
+            Price the edge is measured against.
 
         Returns
         -------
         dict with:
             direction: aggregate direction or NEUTRAL
-            composite_score: weighted average score
+            composite_score: weighted average probability
             confidence: weighted average confidence
-            ev: weighted expected value
+            ev: composite probability minus the market price, with its sign
             sources_agreeing: number of active sources in agreement
             total_active_sources: number of active sources (weight > 0)
         """
@@ -405,7 +409,7 @@ class SignalWeightsManager:
         if not active_sources:
             return {
                 "direction": "NEUTRAL",
-                "composite_score": Decimal("0.5"),
+                "composite_score": market_price,
                 "confidence": Decimal("0"),
                 "ev": Decimal("0"),
                 "sources_agreeing": 0,
@@ -418,7 +422,7 @@ class SignalWeightsManager:
         if total_weight == 0:
             return {
                 "direction": "NEUTRAL",
-                "composite_score": Decimal("0.5"),
+                "composite_score": market_price,
                 "confidence": Decimal("0"),
                 "ev": Decimal("0"),
                 "sources_agreeing": 0,
@@ -431,9 +435,9 @@ class SignalWeightsManager:
             if sig is None:
                 return None
             d = sig.get("direction", sig.get("signal", "NONE"))
-            if d in ("BUY_YES", "BUY NO", "UP", "BUY"):
+            if d in ("BUY_YES", "SELL_NO", "UP", "BUY"):
                 return "UP"
-            if d in ("SELL_YES", "SELL_NO", "DOWN", "SELL"):
+            if d in ("SELL_YES", "BUY_NO", "DOWN", "SELL"):
                 return "DOWN"
             if d in ("NONE", "NEUTRAL"):
                 return None
@@ -444,18 +448,17 @@ class SignalWeightsManager:
         directions: list[str] = []
 
         for source in active_sources:
-            sig = signals.get(source)
-            if sig is None:
-                continue
-
+            sig = signals.get(source) or {"direction": "NEUTRAL", "confidence": "0"}
             weight = Decimal(str(w[source] / total_weight))
-            score = Decimal(str(sig.get("score", sig.get("probability", "0.5"))))
+            # "score" measures the intensity of a signal around one half; only
+            # "probability" can be compared with a price.
+            dir_norm = normalize_dir(sig)
+            probability = Decimal(str(sig.get("probability", market_price))) if dir_norm else market_price
             confidence = Decimal(str(sig.get("confidence", "0.5")))
 
-            composite_score += score * weight
+            composite_score += probability * weight
             composite_confidence += confidence * weight
 
-            dir_norm = normalize_dir(sig)
             if dir_norm:
                 directions.append(dir_norm)
 
@@ -470,7 +473,7 @@ class SignalWeightsManager:
         else:
             direction = "NEUTRAL"
 
-        ev = abs(composite_score - Decimal("0.5"))
+        ev = composite_score - market_price
 
         return {
             "direction": direction,
@@ -522,8 +525,8 @@ class SignalWeightsManager:
         down_count = 0
         for source in active_sources:
             sig = signals[source]
-            dir_norm = "UP" if sig.get("direction", sig.get("signal", "NONE")) in ("BUY_YES", "BUY_NO", "UP", "BUY") else \
-                       "DOWN" if sig.get("direction", sig.get("signal", "NONE")) in ("SELL_YES", "SELL_NO", "DOWN", "SELL") else None
+            dir_norm = "UP" if sig.get("direction", sig.get("signal", "NONE")) in ("BUY_YES", "SELL_NO", "UP", "BUY") else \
+                       "DOWN" if sig.get("direction", sig.get("signal", "NONE")) in ("SELL_YES", "BUY_NO", "DOWN", "SELL") else None
             if dir_norm == "UP":
                 up_count += 1
             elif dir_norm == "DOWN":

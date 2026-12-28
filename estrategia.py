@@ -12,13 +12,15 @@ import logging
 import math
 import time
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 from typing import Any
 
 import numpy as np
 
 from ingesta import NormalizedEvent
+from src.config.live_settings import dynamic_taker_fee
 from src.data.database import PolymarketDatabase
 from src.strategy.external_signal import (
     SignalAggregator,
@@ -41,6 +43,7 @@ logger = logging.getLogger("estrategia")
 
 DEFAULT_TICK_SIZE = Decimal("0.01")
 SIZE_PRECISION = Decimal("0.01")
+PROBABILITY_PRECISION = Decimal("0.0001")
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "ev_threshold": Decimal("0.02"),           # Reduced from 0.03
@@ -194,6 +197,7 @@ class MotorEstrategia:
         performance_tracker: SignalPerformanceTracker | None = None,
         monte_carlo_simulator: MonteCarloSimulator | None = None,
         history_db_path: str | None = None,
+        news_provider: Callable[[str], list[str]] | None = None,
     ) -> None:
         self.event_queue = event_queue
         self.signal_queue = signal_queue
@@ -210,6 +214,7 @@ class MotorEstrategia:
         self._sentiment_pipeline = None
         self._sentiment_lock = asyncio.Lock()
         self._news_cache: dict[str, tuple[list[str], float]] = {}
+        self._news_provider = news_provider
 
         self._last_analysis_time: dict[str, float] = {}
         self._pending_book_hashes: set[str] = set()
@@ -367,7 +372,8 @@ class MotorEstrategia:
             }
 
         current_price = self._current_probability(asset)
-        wick_events = 0
+        ask_events = 0
+        bid_events = 0
         total_checks = 0
         max_intensity = Decimal("0")
 
@@ -388,7 +394,7 @@ class MotorEstrategia:
                 if prev_s > 0 and curr_s == 0:
                     avg_size = self._avg_level_size(asset.snapshots, "asks", level)
                     if avg_size > 0 and prev_s > avg_size * 3:
-                        wick_events += 1
+                        ask_events += 1
                         intensity = prev_s / avg_size
                         if intensity > max_intensity:
                             max_intensity = intensity
@@ -409,7 +415,7 @@ class MotorEstrategia:
                         asset.snapshots, "bids", level
                     )
                     if avg_size > 0 and prev_s > avg_size * 3:
-                        wick_events += 1
+                        bid_events += 1
                         intensity = prev_s / avg_size
                         if intensity > max_intensity:
                             max_intensity = intensity
@@ -422,10 +428,15 @@ class MotorEstrategia:
                 "details": {"reason": "no_comparisons"},
             }
 
+        wick_events = ask_events + bid_events
         raw_ratio = Decimal(str(wick_events)) / Decimal(str(total_checks))
         intensity_factor = min(max_intensity / Decimal("10"), Decimal("1"))
-        score = min(raw_ratio * Decimal("10"), Decimal("1"))
-        score = score * Decimal("0.7") + intensity_factor * Decimal("0.3")
+        strength = min(raw_ratio * Decimal("10"), Decimal("1"))
+        strength = strength * Decimal("0.7") + intensity_factor * Decimal("0.3")
+        # La intensidad no indica dirección. Una venta grande retirada quita un
+        # tope al precio; una compra retirada le quita apoyo. Sin eventos, 0,5.
+        balance = Decimal(ask_events - bid_events) / Decimal(max(wick_events, 1))
+        score = Decimal("0.5") + strength * balance / Decimal("2")
 
         spread = asset.spread
         spread_adj = Decimal("0")
@@ -491,32 +502,17 @@ class MotorEstrategia:
             return self._sentiment_pipeline
 
     def fetch_news(self, asset_id: str) -> list[str]:
-        """Obtiene titulares recientes para un activo.
-
-        Versión simulada — en producción reemplazar por RSS/API real.
-        """
+        """Titulares reales del activo; sin proveedor no hay ninguno."""
+        if self._news_provider is None:
+            return []
         now = time.time()
         cached = self._news_cache.get(asset_id)
         if cached and (now - cached[1]) < self.config["news_cache_ttl"]:
             return cached[0]
 
-        headlines = self._dummy_news_headlines(asset_id)
+        headlines = self._news_provider(asset_id)
         self._news_cache[asset_id] = (headlines, now)
         return headlines
-
-    @staticmethod
-    def _dummy_news_headlines(asset_id: str) -> list[str]:
-        dummy_pool = [
-            f"Encuestas muestran ventaja para el candidato vinculado a {asset_id}",
-            f"Análisis: la probabilidad del evento {asset_id} aumenta esta semana",
-            f"Volatilidad en mercados de predicción para {asset_id}",
-            f"Expertos debaten el resultado de {asset_id}",
-            f"Nuevos datos cambian perspectivas para {asset_id}",
-            f"El mercado de {asset_id} muestra señales mixtas",
-            f"Inversores incrementan posiciones en {asset_id}",
-            f"Reporte: sin cambios significativos para {asset_id}",
-        ]
-        return dummy_pool[:3]
 
     async def _analyze_sentiment(
         self, texts: list[str]
@@ -914,12 +910,12 @@ class MotorEstrategia:
             weighted = self._weights_manager.compute_weighted_signal(
                 signals=signals,
                 market_type=market_type,
+                market_price=current_price,
             )
 
             combined_prob = weighted["composite_score"]
             direction = weighted["direction"]
             composite_confidence = weighted["confidence"]
-            ev = weighted["ev"]
             sources_agreeing = weighted["sources_agreeing"]
             total_active = weighted["total_active_sources"]
         else:
@@ -941,59 +937,59 @@ class MotorEstrategia:
             )])
             total_active = len(active_sigs)
 
-        abs_ev = abs(ev)
-        min_edge = self.config.get("min_edge", Decimal("0.02"))
-
-        if abs_ev < min_edge:
-            logger.debug(
-                "Señal %s: ev=%s < min_edge=%s — descartada",
-                asset_id, abs_ev, min_edge,
-            )
+        # Lo que se paga es la mejor oferta, no el punto medio. Sin libro no hay
+        # precio de compra, y por tanto tampoco señal.
+        if asset.best_bid is None or asset.best_ask is None or not 0 < asset.best_bid < asset.best_ask < 1:
+            logger.debug("Señal %s descartada: sin libro utilizable", asset_id)
             return None
-
-        if ev > 0:
-            side = "BUY_YES"
-            win_rate = combined_prob
-            kelly_raw = (combined_prob - current_price) / (
-                Decimal("1") - current_price
-            ) if current_price < 1 else Decimal("0")
+        if combined_prob > current_price:
+            side, token_id = "BUY_YES", asset_id
+            price, token_mid, win_rate = asset.best_ask, current_price, combined_prob
+            bid = asset.best_bid
         else:
-            side = "BUY_NO"
-            win_rate = Decimal("1") - combined_prob
-            kelly_raw = (current_price - combined_prob) / current_price if current_price > 0 else Decimal("0")
+            # Apostar en contra es comprar el otro contrato del mercado.
+            complement = self._complement_token(asset_id)
+            if complement is None:
+                logger.debug("Señal %s descartada: no se conoce el contrato contrario", asset_id)
+                return None
+            side, token_id = "BUY_NO", complement
+            price, token_mid, win_rate = 1 - asset.best_bid, 1 - current_price, 1 - combined_prob
+            bid = 1 - asset.best_ask
 
-        if kelly_raw <= 0:
+        # Un contrato paga 1 si acierta: ventaja y Kelly se miden contra su coste.
+        cost = price + dynamic_taker_fee(price)
+        ev = win_rate - cost
+        min_edge = self.config.get("min_edge", Decimal("0.02"))
+        if ev < min_edge or cost >= 1:
+            logger.debug("Señal %s: ventaja neta %s < %s — descartada", asset_id, ev, min_edge)
             return None
-
         if win_rate < self.config["win_rate_threshold"]:
             return None
 
-        # Apply position size cap (max 3% of bankroll per trade)
         max_pos_size_pct = self.config.get("max_position_size_pct", Decimal("3.0"))
-        kelly_fractional = min(
-            kelly_raw * self.config["kelly_fraction"],
+        balance_fraction = min(
+            ev / (1 - cost) * self.config["kelly_fraction"],
             max_pos_size_pct / Decimal("100"),
         )
 
         tick = asset.tick_size
         signal: dict[str, Any] = {
-            "asset_id": asset_id,
+            # Contrato que se compra. Precio y probabilidad se refieren a él.
+            "asset_id": token_id,
             "market": self._find_market_for_asset(asset_id),
             "market_type": market_type,
             "side": side,
-            "probability": combined_prob.quantize(tick, rounding=ROUND_HALF_UP),
-            "ev": ev.quantize(tick, rounding=ROUND_HALF_UP),
+            "probability": win_rate.quantize(PROBABILITY_PRECISION, rounding=ROUND_HALF_UP),
+            # Ventaja por contrato, ya descontados el spread y la comisión.
+            "ev": ev.quantize(PROBABILITY_PRECISION, rounding=ROUND_DOWN),
             "win_rate": win_rate.quantize(SIZE_PRECISION, rounding=ROUND_HALF_UP),
-            "size": kelly_fractional.quantize(
-                SIZE_PRECISION, rounding=ROUND_HALF_UP
-            ),
-            "kelly_fraction": kelly_fractional.quantize(
-                SIZE_PRECISION, rounding=ROUND_HALF_UP
-            ),
-            "current_price": current_price.quantize(
-                tick, rounding=ROUND_HALF_UP
-            ),
-            "price": current_price.quantize(tick, rounding=ROUND_HALF_UP),
+            # Parte del saldo. El ejecutor, que conoce el saldo, la convierte en contratos.
+            "balance_fraction": balance_fraction.quantize(PROBABILITY_PRECISION, rounding=ROUND_DOWN),
+            "current_price": token_mid,
+            "price": price,
+            "best_bid": bid,
+            "best_ask": price,
+            "tick_size": tick,
             "timestamp_iso": datetime.now(timezone.utc).isoformat(),
             "direction": direction,
             "confidence": composite_confidence.quantize(SIZE_PRECISION, rounding=ROUND_HALF_UP),
@@ -1021,6 +1017,14 @@ class MotorEstrategia:
             },
         }
         return signal
+
+    def _complement_token(self, asset_id: str) -> str | None:
+        """El otro contrato de un mercado de dos resultados."""
+        for meta in self._market_meta.values():
+            tokens = meta.get("asset_ids") or meta.get("assets_ids") or meta.get("clob_token_ids") or []
+            if asset_id in tokens and len(tokens) == 2:
+                return tokens[1] if tokens[0] == asset_id else tokens[0]
+        return None
 
     def _find_market_for_asset(self, asset_id: str) -> str:
         for market, meta in self._market_meta.items():

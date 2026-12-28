@@ -340,6 +340,10 @@ class TestWickFishing:
 # Sentiment Analysis (Mock FinBERT)
 # =========================================================================
 
+def headlines(asset_id):
+    return ["headline"]
+
+
 class TestSentiment:
 
     @patch("estrategia.MotorEstrategia._analyze_sentiment")
@@ -350,7 +354,7 @@ class TestSentiment:
             {"label": "positive", "score": 0.85},
         ]
 
-        motor = MotorEstrategia(asyncio.Queue(), asyncio.Queue())
+        motor = MotorEstrategia(asyncio.Queue(), asyncio.Queue(), news_provider=headlines)
         asset = AssetState("0xabc", Decimal("0.01"))
         asset.last_price = Decimal("0.50")
         motor._assets["0xabc"] = asset
@@ -367,7 +371,7 @@ class TestSentiment:
             {"label": "negative", "score": 0.85},
         ]
 
-        motor = MotorEstrategia(asyncio.Queue(), asyncio.Queue())
+        motor = MotorEstrategia(asyncio.Queue(), asyncio.Queue(), news_provider=headlines)
         asset = AssetState("0xabc", Decimal("0.01"))
         asset.last_price = Decimal("0.50")
         motor._assets["0xabc"] = asset
@@ -378,7 +382,7 @@ class TestSentiment:
     @patch("estrategia.MotorEstrategia._analyze_sentiment")
     async def test_sentiment_dummy_fallback(self, mock_sentiment):
         """When FinBERT is not available, dummy returns neutral."""
-        motor = MotorEstrategia(asyncio.Queue(), asyncio.Queue())
+        motor = MotorEstrategia(asyncio.Queue(), asyncio.Queue(), news_provider=headlines)
         motor._sentiment_pipeline = "dummy"
         asset = AssetState("0xabc", Decimal("0.01"))
         asset.last_price = Decimal("0.50")
@@ -388,11 +392,15 @@ class TestSentiment:
         assert result["score"] == Decimal("0.5")
 
     def test_fetch_news_caching(self):
-        motor = MotorEstrategia(asyncio.Queue(), asyncio.Queue())
+        calls = []
+        motor = MotorEstrategia(
+            asyncio.Queue(), asyncio.Queue(), news_provider=lambda asset: calls.append(asset) or ["a", "b", "c"],
+        )
         news1 = motor.fetch_news("0xabc")
         news2 = motor.fetch_news("0xabc")
         assert news1 == news2
         assert len(news1) == 3
+        assert calls == ["0xabc"]
 
 
 # =========================================================================
@@ -503,9 +511,11 @@ class TestSignalGeneration:
             "ev_threshold": Decimal("0.01"),
             "win_rate_threshold": Decimal("0.30"),
             "min_consensus": 1,  # Only need 1 module for test
-        })
+            "min_edge": Decimal("0.01"),
+        }, news_provider=headlines)
         asset = AssetState("0xabc", Decimal("0.01"))
-        asset.last_price = Decimal("0.50")
+        asset.update_bid(Decimal("0.49"), Decimal("100"))
+        asset.update_ask(Decimal("0.50"), Decimal("100"))
         asset.price_history.extend([Decimal("0.50")] * 20)
         motor._assets["0xabc"] = asset
 
@@ -514,7 +524,7 @@ class TestSignalGeneration:
         assert signal["side"] in ("BUY_YES", "BUY_NO")
         assert isinstance(signal["probability"], Decimal)
         assert isinstance(signal["ev"], Decimal)
-        assert isinstance(signal["size"], Decimal)
+        assert isinstance(signal["balance_fraction"], Decimal)
 
     @patch("estrategia.MotorEstrategia._analyze_sentiment")
     async def test_no_signal_when_ev_low(self, mock_sentiment):
@@ -524,9 +534,11 @@ class TestSignalGeneration:
         motor = MotorEstrategia(asyncio.Queue(), asyncio.Queue(), {
             "ev_threshold": Decimal("100"),  # impossible to exceed
             "min_consensus": 1,  # Only need 1 module for test
-        })
+            "min_edge": Decimal("0.01"),
+        }, news_provider=headlines)
         asset = AssetState("0xabc", Decimal("0.01"))
-        asset.last_price = Decimal("0.50")
+        asset.update_bid(Decimal("0.49"), Decimal("100"))
+        asset.update_ask(Decimal("0.50"), Decimal("100"))
         asset.price_history.extend([Decimal("0.50")] * 20)
         motor._assets["0xabc"] = asset
 
@@ -543,15 +555,17 @@ class TestSignalGeneration:
             "win_rate_threshold": Decimal("0.0"),
             "kelly_fraction": Decimal("0.25"),
             "min_consensus": 1,  # Only need 1 module for test
-        })
+            "min_edge": Decimal("0.01"),
+        }, news_provider=headlines)
         asset = AssetState("0xabc", Decimal("0.01"))
-        asset.last_price = Decimal("0.50")
+        asset.update_bid(Decimal("0.49"), Decimal("100"))
+        asset.update_ask(Decimal("0.50"), Decimal("100"))
         asset.price_history.extend([Decimal("0.50")] * 20)
         motor._assets["0xabc"] = asset
 
         signal = await motor._compute_signal("0xabc")
         assert signal is not None
-        assert Decimal("0") <= signal["size"] <= Decimal("1")
+        assert Decimal("0") < signal["balance_fraction"] <= Decimal("0.03")
 
     @patch("estrategia.MotorEstrategia._analyze_sentiment")
     async def test_signal_decimal_precision(self, mock_sentiment):
@@ -562,15 +576,17 @@ class TestSignalGeneration:
             "ev_threshold": Decimal("0.001"),
             "win_rate_threshold": Decimal("0.0"),
             "min_consensus": 1,  # Only need 1 module for test
-        })
+            "min_edge": Decimal("0.01"),
+        }, news_provider=headlines)
         asset = AssetState("0xabc", Decimal("0.01"))
-        asset.last_price = Decimal("0.50")
+        asset.update_bid(Decimal("0.49"), Decimal("100"))
+        asset.update_ask(Decimal("0.50"), Decimal("100"))
         asset.price_history.extend([Decimal("0.50")] * 20)
         motor._assets["0xabc"] = asset
 
         signal = await motor._compute_signal("0xabc")
         assert signal is not None
-        for key in ("probability", "ev", "win_rate", "size", "kelly_fraction", "current_price"):
+        for key in ("probability", "ev", "win_rate", "balance_fraction", "price", "current_price"):
             assert isinstance(signal[key], Decimal), f"{key} is not Decimal"
 
     def test_current_probability_mid_price(self):

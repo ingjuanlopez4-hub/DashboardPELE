@@ -66,6 +66,8 @@ logger = logging.getLogger("ejecucion")
 CHAIN_ID = 137
 CLOB_API_BASE = os.getenv("CLOB_API_BASE", "https://clob.polymarket.com")
 POLYGON_RPC = os.getenv("POLYGON_RPC", "https://polygon-rpc.com")
+# Capital of the simulated mode, which never reads the wallet.
+PAPER_BALANCE_USDC = Decimal(os.getenv("PAPER_BALANCE_USDC", "10000"))
 
 EXCHANGE_V2 = "0xE111180000d2663C0091e4f400237545B87B996B"
 NEG_RISK_EXCHANGE_V2 = "0xe2222d279d744050d28e00520010520000310F59"
@@ -482,6 +484,8 @@ class EjecutorOrdenes:
     # ── Balance & MTM ─────────────────────────────────────────────────
 
     async def _get_usdc_balance(self) -> Decimal:
+        if self.dry_run:
+            return PAPER_BALANCE_USDC
         now = time.time()
         if now - self._last_balance_check < 30:
             return self._cached_balance
@@ -873,8 +877,17 @@ class EjecutorOrdenes:
         asset_id = str(signal.get("asset_id", ""))
         side = str(signal.get("side", ""))
         price = Decimal(str(signal.get("price", "0")))
+        if "balance_fraction" in signal:
+            # The strategy asks for a share of the balance; orders are in contracts.
+            budget = await self._get_usdc_balance() * Decimal(str(signal["balance_fraction"]))
+            contracts = budget / price if price > 0 else Decimal("0")
+            signal = {**signal, "size": str(contracts.quantize(DECIMAL_ONE_HUNDREDTH, rounding=ROUND_DOWN))}
         size = Decimal(str(signal.get("size", "0")))
         proposed_cost = price * size
+        if size <= 0:
+            logger.warning("Order without size discarded: asset=%s balance or price missing", asset_id)
+            await self._log_execution(signal, {"success": False, "error": "no_size"})
+            return
 
         # 1. Check if trading is paused by OrderGuard
         if await self._order_guard.is_trading_paused():
@@ -926,22 +939,23 @@ class EjecutorOrdenes:
         # Cache the signal for callbacks (MakerPolicy polls order status)
         self._current_signal_cache["signal"] = signal
 
-        # Get best bid/ask for maker price computation
-        # In a full implementation, these come from the order book.
-        # For now, use signal price ± spread estimate.
+        # The strategy sends the book it saw. Force-close signals carry none, so
+        # theirs is estimated around the price.
         probability = Decimal(str(signal.get("probability", "0.5")))
-        spread_est = Decimal("0.02")  # 2 tick estimated spread
-        best_bid = (price - spread_est).quantize(DECIMAL_ONE_HUNDREDTH, rounding=ROUND_DOWN)
-        best_ask = (price + spread_est).quantize(DECIMAL_ONE_HUNDREDTH, rounding=ROUND_DOWN)
-        best_bid = max(DECIMAL_ONE_HUNDREDTH, best_bid)
-        best_ask = min(Decimal("0.99"), best_ask)
+        tick_size = Decimal(str(signal.get("tick_size", DECIMAL_ONE_HUNDREDTH)))
+        if "best_bid" in signal and "best_ask" in signal:
+            best_bid, best_ask = Decimal(str(signal["best_bid"])), Decimal(str(signal["best_ask"]))
+        else:
+            spread_est = Decimal("0.02")
+            best_bid = max(tick_size, (price - spread_est).quantize(tick_size, rounding=ROUND_DOWN))
+            best_ask = min(1 - tick_size, (price + spread_est).quantize(tick_size, rounding=ROUND_DOWN))
 
         # Try maker-first
         maker_result = await self._maker_policy.execute_maker_order(
             order_data=order_data,
             best_bid=best_bid,
             best_ask=best_ask,
-            tick_size=DECIMAL_ONE_HUNDREDTH,
+            tick_size=tick_size,
         )
 
         if maker_result.get("status") == "filled":
@@ -953,7 +967,8 @@ class EjecutorOrdenes:
         elif maker_result.get("status") in ("timed_out", "placement_failed"):
             # Maker order timed out — check if we should cross spread
             edge = Decimal(str(signal.get("ev", "0")))
-            spread_pct = spread_est * Decimal("100")  # Convert to percentage
+            # The edge of the strategy is already net of the spread it saw.
+            spread_pct = Decimal("0") if "best_ask" in signal else (best_ask - best_bid) * Decimal("100")
 
             should_cross, cross_reason = self._maker_policy.should_cross_spread(
                 edge=edge,

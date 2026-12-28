@@ -235,19 +235,18 @@ OPPORTUNITY_WINDOWS: dict[str, dict[str, Any]] = {
 
 # ── Dynamic Fee Formula (Polymarket 2026) ──────────────────────────────
 
-# Fee = C * 0.25 * (p * (1-p))^2
-# Max fee ~1.56% at p=0.5
-FEE_CONSTANT_C = Decimal("1.0")
+# Fee per contract = rate * p * (1-p). On 2026-12-28 the 100 most traded markets
+# published exponent 1 and rates of 0, 0.01 or 0.05; the highest is assumed
+# because the bot does not read the rate of each market.
+TAKER_FEE_RATE = Decimal("0.05")
 
 def dynamic_taker_fee(probability: Decimal) -> Decimal:
     """Calculate the dynamic taker fee for a given probability.
 
-    Formula: fee = C * 0.25 * (p * (1-p))^2
-    where C = 1.0 (Polymarket 2026 parameter).
+    USDC per contract: rate * p * (1-p).
     """
     p = min(max(probability, Decimal("0")), Decimal("1"))
-    product = p * (Decimal("1") - p)
-    fee = FEE_CONSTANT_C * Decimal("0.25") * (product * product)
+    fee = TAKER_FEE_RATE * p * (Decimal("1") - p)
     return fee.quantize(Decimal("0.0001"))
 
 def estimate_post_fee_edge(
